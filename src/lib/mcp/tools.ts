@@ -369,7 +369,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'get_cash_flow_forecast',
     title: 'Cash-flow forecast',
-    description: 'Admins only. Month-by-month cash flow from the Financial forecast page. Inflows: invoiced (the invoicing schedule, not cash), possible (likely work, weighted by the conversion %), collections (cash in; payments_received are collections marked paid, payments_expected the rest). In the opening month only expected collections add to the opening bank cash, which already holds what was received. Possible / collections entries copied from an invoice carry its invoice_entry_id. Outflows: the fixed operational burn, other expense lines and referral commissions. Returns expected and optimistic inflow, net cash movement and closing bank cash per month. Optionally includes the amount of every line, with the entry ids the forecast-editing tools use.',
+    description: 'Admins only. Month-by-month cash flow from the Financial forecast page. Inflows: invoiced (the invoicing schedule, not cash), possible (likely work, weighted by the conversion %), collections (cash in; payments_received are collections marked paid, payments_expected the rest). In the opening month only expected collections add to the opening bank cash, which already holds what was received; likewise only pending expenses come off it (payments_made are expenses and commissions marked paid, payments_pending the rest; the running-costs line is not tracked). Possible / collections entries copied from an invoice carry its invoice_entry_id. Outflows: the fixed operational burn, other expense lines and referral commissions. Returns expected and optimistic inflow, net cash movement and closing bank cash per month. Optionally includes the amount of every line, with the entry ids the forecast-editing tools use.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -409,9 +409,15 @@ export const TOOLS: ToolDef[] = [
         const lines = outflows.reduce((s, o) => s + outflowAmount(o, m, rc.total), 0);
         const ref = Object.values(referrals(m)).reduce((s, v) => s + v, 0);
         const received = rows.reduce((s, r) => s + (r.cells?.[m]?.collections || []).filter(p => p.paid).reduce((t, p) => t + (p.amount || 0), 0), 0);
-        // The opening balance already holds this month's paid collections
+        // Expenses and commissions paid out (the running-costs line isn't tracked)
+        let paidOut = 0;
+        outflows.forEach(o => { if (o.type !== 'burn' && !isLinkedLine(o)) (o.monthlyPills?.[m] || []).forEach(p => { if (p.paid) paidOut += p.amount || 0; }); });
+        rows.forEach(r => (r.cells?.[m]?.collections || []).forEach(p => pillShares(p).forEach(sh => { if (p.commissionPaid?.includes(sh.name)) paidOut += Math.round(p.amount * (sh.percent / 100)); })));
+        const pendingOut = outflows.filter(o => o.type !== 'burn' && !isLinkedLine(o)).reduce((s, o) => s + outflowAmount(o, m, rc.total), 0) + ref - paidOut;
+        // The opening balance already holds this month's paid collections and paid expenses
         const cashIn = m === opening ? collections - received : collections;
-        return { invoiced: sumStage(m, 'invoicing'), possible, collections, received, waiting: collections - received, outflows: lines + ref, net: cashIn - lines - ref };
+        const cashOut = m === opening ? lines + ref - paidOut : lines + ref;
+        return { invoiced: sumStage(m, 'invoicing'), possible, collections, received, waiting: collections - received, outflows: lines + ref, paidOut, pendingOut, net: cashIn - cashOut };
       };
 
       // Closing cash runs from the opening balance at the opening month, like the page
@@ -439,6 +445,8 @@ export const TOOLS: ToolDef[] = [
           expected_inflow: Math.round(t.collections + t.possible * weight),
           optimistic_inflow: round(t.collections + t.possible),
           outflows: round(t.outflows),
+          payments_made: round(t.paidOut),
+          payments_pending: round(t.pendingOut),
           net_cash: round(t.net),
           closing_bank_cash: closing[m] ?? null,
         };
@@ -462,9 +470,12 @@ export const TOOLS: ToolDef[] = [
               line: o.name, line_id: o.id, group: o.groupId ? groupName.get(o.groupId) || null : null, amount: round(outflowAmount(o, m, rc.total)),
               ...(isLinkedLine(o) ? { linked_to_team_and_overheads: true } : {}),
               ...(o.monthlyAdjustments?.[m] ? { adjustment: o.monthlyAdjustments[m] } : {}),
-              ...(o.monthlyPills?.[m]?.length ? { expenses: o.monthlyPills[m].map(p => ({ expense_id: p.id, amount: p.amount, description: p.description || null })) } : {}),
+              ...(o.monthlyPills?.[m]?.length ? { expenses: o.monthlyPills[m].map(p => ({ expense_id: p.id, amount: p.amount, description: p.description || null, paid: !!p.paid })) } : {}),
             })),
-            ...Object.entries(referrals(m)).map(([name, amount]) => ({ line: `Referral: ${name}`, group: null, amount })),
+            ...Object.entries(referrals(m)).map(([name, amount]) => ({
+              line: `Referral: ${name}`, group: null, amount,
+              paid: round(rows.reduce((s, r) => s + (r.cells?.[m]?.collections || []).reduce((t2, p) => t2 + (p.commissionPaid?.includes(name) ? Math.round(p.amount * ((pillShares(p).find(x => x.name === name)?.percent || 0) / 100)) : 0), 0), 0)),
+            })),
           ].filter(l => l.amount);
         }
         months.push(row);

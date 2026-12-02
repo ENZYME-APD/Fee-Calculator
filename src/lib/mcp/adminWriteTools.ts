@@ -365,6 +365,7 @@ export const ADMIN_WRITE_TOOLS: ToolDef[] = [
         month: { type: 'string', description: 'YYYY-MM' },
         amount: { type: 'number' },
         description: { type: 'string', description: 'e.g. "Instalment 3 of 6".' },
+        paid: { type: 'boolean', description: 'Already paid out. Default false (pending).' },
       },
       required: ['line', 'month', 'amount'],
       additionalProperties: false,
@@ -383,7 +384,7 @@ export const ADMIN_WRITE_TOOLS: ToolDef[] = [
         delete line.monthlyAmounts[month];
       }
       const replacesDefault = !line.monthlyPills[month]?.length && !!line.defaultMonthlyAmount;
-      const pill = { id: opillId(), amount: Math.round(amount * 100) / 100, ...(str(args, 'description') ? { description: str(args, 'description') } : {}) };
+      const pill = { id: opillId(), amount: Math.round(amount * 100) / 100, ...(str(args, 'description') ? { description: str(args, 'description') } : {}), ...(bool(args, 'paid', false) ? { paid: true } : {}) };
       line.monthlyPills[month] = [...(line.monthlyPills[month] || []), pill];
       const summary = `Forecast: added ${pill.amount} to "${line.name}" in ${month}`;
       const changeId = await applyChange(ctx, 'add_outflow_expense', summary, [forecastOp(profile)]);
@@ -392,6 +393,36 @@ export const ADMIN_WRITE_TOOLS: ToolDef[] = [
         ...(replacesDefault ? { warning: `This month's expenses now replace the every-month amount of ${line.defaultMonthlyAmount}. Add it as an expense too if it still applies.` } : {}),
         note: FORECAST_NOTE,
       });
+    },
+  },
+  {
+    name: 'set_outflow_expense_paid',
+    title: 'Mark outflow expense paid',
+    description: `Admins only. Marks one expense of an outflow line as paid or pending. In the opening month, paid expenses are taken to be already out of the opening bank cash. ${FORECAST_NOTE}`,
+    writes: true, adminOnly: true,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        line: { type: 'string', description: 'Outflow line name or line_id.' },
+        month: { type: 'string', description: 'YYYY-MM' },
+        expense_id: { type: 'string', description: 'From get_cash_flow_forecast with include_lines.' },
+        paid: { type: 'boolean' },
+      },
+      required: ['line', 'month', 'expense_id', 'paid'],
+      additionalProperties: false,
+    },
+    run: async (args, ctx, data) => {
+      const profile = await loadForecast(data);
+      const line = findOutflow(profile.outflows || [], str(args, 'line') || '');
+      const month = checkMonth(str(args, 'month'));
+      const id = str(args, 'expense_id');
+      const pill = (line.monthlyPills?.[month] || []).find(p => p.id === id);
+      if (!pill) throw new ToolError(`No expense ${id} in "${line.name}" in ${month}. Call get_cash_flow_forecast with include_lines to see the expense ids.`);
+      const paid = bool(args, 'paid', false);
+      if (paid) pill.paid = true; else delete pill.paid;
+      const summary = `Forecast: marked ${pill.amount} in "${line.name}" (${month}) as ${paid ? 'paid' : 'pending'}`;
+      const changeId = await applyChange(ctx, 'set_outflow_expense_paid', summary, [forecastOp(profile)]);
+      return done(summary + '.', changeId);
     },
   },
   {

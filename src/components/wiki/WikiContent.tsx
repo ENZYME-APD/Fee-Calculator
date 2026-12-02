@@ -697,6 +697,7 @@ export function WikiContent() {
                 <li><strong>Amounts are pills:</strong> Click the + in a cell to add an amount, click a pill to edit it, and drag a pill to move it to another month, stage or row. Hold <strong>Alt</strong> (Option on a Mac) while dragging to copy it instead.</li>
                 <li><strong>Scenarios:</strong> <em>Conservative</em> counts collections only, <em>Expected</em> adds Possible amounts weighted by the percentage at the top, and <em>Optimistic</em> adds all Possible amounts in full. Invoiced amounts are never included.</li>
                 <li><strong>Bank cash:</strong> Enter your opening bank cash and the month it applies to. Each month&apos;s closing cash is the previous balance plus collections minus outflows.</li>
+                <li><strong>Paid expenses:</strong> Every expense in Outflows, including commissions and repeating amounts, is a pill with a circle: click it to mark the expense paid (dark red) or pending. <em>Payments made</em> and <em>Payments pending</em> under Total outflows add them up per month; the running-costs line isn&apos;t tracked. In the opening month, paid expenses are taken to be already out of the opening bank cash, like paid collections are already in it.</li>
               </ul>
 
               <h4 className="font-bold text-ink-900 dark:text-ink-200 mt-6 mb-2">Inflows</h4>

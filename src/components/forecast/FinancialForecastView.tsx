@@ -604,17 +604,21 @@ export function FinancialForecastView() {
 
   // Dynamic Referral Commissions Map: { [referralName]: { [monthKey]: calculatedAmount } }
   const dynamicReferrals = useMemo(() => {
-    const map: Record<string, { total: number; monthly: Record<string, number> }> = {};
+    type CommissionEntry = { rowId: string; rowName: string; pillId: string; label: string; cut: number; paid: boolean };
+    const map: Record<string, { total: number; monthly: Record<string, number>; entries: Record<string, CommissionEntry[]> }> = {};
 
     activeRows.forEach(row => {
       Object.entries(row.cells).forEach(([mKey, monthCell]) => {
-        // Referral commissions apply to collections
+        // Referral commissions apply to collections: one expense per collection and person
         (monthCell.collections || []).forEach(pill => {
           pillShares(pill).forEach(({ name, percent }) => {
             const cut = Math.round(pill.amount * (percent / 100));
-            if (!map[name]) map[name] = { total: 0, monthly: {} };
+            if (!map[name]) map[name] = { total: 0, monthly: {}, entries: {} };
             map[name].monthly[mKey] = (map[name].monthly[mKey] || 0) + cut;
             map[name].total += cut;
+            (map[name].entries[mKey] = map[name].entries[mKey] || []).push({
+              rowId: row.id, rowName: row.name, pillId: pill.id, label: pill.label, cut, paid: !!pill.commissionPaid?.includes(name),
+            });
           });
         });
       });
@@ -1100,7 +1104,7 @@ export function FinancialForecastView() {
 
 
   // Outflow expenses (pills): add / edit / delete, and drag between months or lines (Alt copies)
-  const [outflowPillEdit, setOutflowPillEdit] = useState<{ itemId: string; month: string; pill: ForecastOutflowPill | null } | null>(null);
+  const [outflowPillEdit, setOutflowPillEdit] = useState<{ itemId: string; month: string; pill: ForecastOutflowPill | null; isNew?: boolean } | null>(null);
   const saveOutflowPill = (itemId: string, month: string, pill: ForecastOutflowPill) => {
     setOutflows(prev => prev.map(o => {
       if (o.id !== itemId) return o;
@@ -1117,6 +1121,28 @@ export function FinancialForecastView() {
       const monthlyPills = { ...(o.monthlyPills || {}) };
       if (list.length) monthlyPills[month] = list; else delete monthlyPills[month];
       return { ...o, monthlyPills };
+    }));
+  };
+  // Paid / pending: expenses, repeating amounts (made into an expense of that month) and commissions
+  const toggleOutflowPaid = (itemId: string, month: string, pillId: string) => {
+    setOutflows(prev => prev.map(o => {
+      if (o.id !== itemId) return o;
+      const list = (o.monthlyPills?.[month] || []).map(p => (p.id === pillId ? { ...p, paid: p.paid ? undefined : true } : p));
+      return { ...o, monthlyPills: { ...(o.monthlyPills || {}), [month]: list } };
+    }));
+  };
+  const payRepeating = (itemId: string, month: string, amount: number) =>
+    saveOutflowPill(itemId, month, { id: `opill_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`, amount, paid: true });
+  const toggleCommissionPaid = (rowId: string, month: string, pillId: string, person: string) => {
+    setRows(prev => prev.map(row => {
+      if (row.id !== rowId || !row.cells[month]) return row;
+      const list = (row.cells[month].collections || []).map(p => {
+        if (p.id !== pillId) return p;
+        const paid = new Set(p.commissionPaid || []);
+        if (paid.has(person)) paid.delete(person); else paid.add(person);
+        return { ...p, commissionPaid: paid.size ? [...paid] : undefined };
+      });
+      return { ...row, cells: { ...row.cells, [month]: { ...row.cells[month], collections: list } } };
     }));
   };
   const moveOutflowPill = (fromItemId: string, fromMonth: string, toItemId: string, toMonth: string, pill: ForecastOutflowPill, copy: boolean) => {
@@ -1150,6 +1176,8 @@ export function FinancialForecastView() {
       netDelta: number;
       received: number; // collections marked paid
       waiting: number; // collections not paid yet
+      outPaid: number; // expenses and commissions marked paid (running costs excluded)
+      outPending: number; // the rest of them
       closingCash: number | null;
     };
     const stats: Record<string, MonthStats> = {};
@@ -1171,11 +1199,25 @@ export function FinancialForecastView() {
       let mOutflows = 0;
       activeOutflows.forEach(item => { mOutflows += outflowAmount(item, m, runningCosts.total); });
       Object.values(dynamicReferrals).forEach(refData => { mOutflows += (refData.monthly[m] || 0); });
+      // Paid / pending expenses (running costs aren't tracked)
+      let outPaid = 0, outPending = 0;
+      activeOutflows.forEach(item => {
+        if (item.type === 'burn' || isLinkedLine(item)) return;
+        const pills = item.monthlyPills?.[m] || [];
+        if (pills.length) pills.forEach(p => { if (p.paid) outPaid += p.amount || 0; else outPending += p.amount || 0; });
+        else outPending += item.monthlyAmounts?.[m] ?? item.defaultMonthlyAmount ?? 0;
+        outPending += item.monthlyAdjustments?.[m] ?? 0;
+      });
+      Object.values(dynamicReferrals).forEach(refData => (refData.entries[m] || []).forEach(e => { if (e.paid) outPaid += e.cut; else outPending += e.cut; }));
 
       const split = collectionsSplit(activeRows, m);
       // The opening bank balance already holds what was collected this month: only waiting collections add to it
       const cashIn = m === openingMonthKey ? split.waiting : mCollections;
+      // ...and already holds what was paid out: only pending expenses (and running costs) come off it
+      const cashOut = m === openingMonthKey ? mOutflows - outPaid : mOutflows;
       return {
+        outPaid,
+        outPending,
         received: split.received,
         waiting: split.waiting,
         possible: mPossible,
@@ -1187,7 +1229,7 @@ export function FinancialForecastView() {
         optimistic: mCollections + mPossible,
         totalOutflows: mOutflows,
         // Bank cash only moves with real collections minus all outflows
-        netDelta: cashIn - mOutflows,
+        netDelta: cashIn - cashOut,
       };
     };
 
@@ -1565,24 +1607,57 @@ export function FinancialForecastView() {
                           {/* Expenses stack in one column of equal-width chips, amounts lined up on the right */}
                           <div className="flex flex-col items-end gap-1 min-w-0">
                           {repeating > 0 && (
-                            <span className="text-xs font-semibold text-ink-500 dark:text-ink-400 italic" title="Repeats every month. Add an expense to replace it in this month.">-{fmt(repeating)}</span>
+                            <div
+                              role="button"
+                              tabIndex={0}
+                              onClick={() => setOutflowPillEdit({ itemId: item.id, month: m, pill: { id: `opill_${Date.now()}`, amount: repeating }, isNew: true })}
+                              onKeyDown={e => { if (e.key === 'Enter') setOutflowPillEdit({ itemId: item.id, month: m, pill: { id: `opill_${Date.now()}`, amount: repeating }, isNew: true }); }}
+                              title={`Repeats every month: -${fmtExact(repeating)}\nPending payment\nClick to change this month only`}
+                              className="justify-end max-w-full px-2 py-1 rounded text-xs font-bold border border-dashed shadow-2xs cursor-pointer flex items-center gap-1.5 select-none transition-colors hover:border-negative-400 bg-negative-50/60 text-negative-800 border-negative-300 dark:bg-negative-950/30 dark:text-negative-300 dark:border-negative-800"
+                            >
+                              <button
+                                type="button"
+                                onClick={e => { e.stopPropagation(); payRepeating(item.id, m, repeating); }}
+                                aria-label={`Mark ${item.name} in ${formatMonthLabel(m)} as paid`}
+                                title="Pending · click to mark as paid"
+                                className="shrink-0 -ml-0.5 rounded-full text-negative-600 dark:text-negative-400 opacity-60 hover:opacity-100"
+                              >
+                                <Circle size={12} />
+                              </button>
+                              <span className="shrink-0 tabular-nums italic">-{fmtExact(repeating)}</span>
+                            </div>
                           )}
                           {pills.map(p => (
-                            <button
+                            <div
                               key={p.id}
-                              type="button"
+                              role="button"
+                              tabIndex={0}
                               draggable
                               onDragStart={e => {
                                 e.dataTransfer.setData(OUTFLOW_PILL_MIME, JSON.stringify({ itemId: item.id, month: m, pill: p }));
                                 e.dataTransfer.effectAllowed = 'copyMove';
                               }}
                               onClick={() => setOutflowPillEdit({ itemId: item.id, month: m, pill: p })}
-                              title={`${p.description ? p.description + '\n' : ''}-${fmtExact(p.amount)}\nClick to edit · Drag to move · Alt+drag to copy`}
-                              className={`${p.description ? 'w-[250px] justify-between' : 'justify-end'} max-w-full px-2 py-1 rounded text-xs font-bold border shadow-2xs cursor-grab active:cursor-grabbing flex items-center gap-1.5 select-none transition-colors hover:border-negative-300 dark:hover:border-negative-700 bg-negative-50 text-negative-800 border-negative-200 dark:bg-negative-950/40 dark:text-negative-300 dark:border-negative-800/60`}
+                              onKeyDown={e => { if (e.key === 'Enter') setOutflowPillEdit({ itemId: item.id, month: m, pill: p }); }}
+                              title={`${p.description ? p.description + '\n' : ''}-${fmtExact(p.amount)}\n${p.paid ? 'Paid' : 'Pending payment'}\nClick to edit · Drag to move · Alt+drag to copy`}
+                              className={`${p.description ? 'w-[250px] justify-between' : 'justify-end'} max-w-full px-2 py-1 rounded text-xs font-bold border shadow-2xs cursor-grab active:cursor-grabbing flex items-center gap-1.5 select-none transition-colors ${p.paid
+                                ? 'bg-negative-700 text-white border-negative-800 dark:bg-negative-800 dark:text-negative-50 dark:border-negative-600'
+                                : 'hover:border-negative-300 dark:hover:border-negative-700 bg-negative-50 text-negative-800 border-negative-200 dark:bg-negative-950/40 dark:text-negative-300 dark:border-negative-800/60'}`}
                             >
-                              {p.description && <span className="truncate min-w-0 text-left font-medium text-negative-700/90 dark:text-negative-300/90">{p.description}</span>}
+                              <button
+                                type="button"
+                                onClick={e => { e.stopPropagation(); toggleOutflowPaid(item.id, m, p.id); }}
+                                onMouseDown={e => e.stopPropagation()}
+                                draggable={false}
+                                aria-label={p.paid ? 'Mark as pending' : 'Mark as paid'}
+                                title={p.paid ? 'Paid · click to mark as pending' : 'Pending · click to mark as paid'}
+                                className={`shrink-0 -ml-0.5 rounded-full ${p.paid ? 'text-white' : 'text-negative-600 dark:text-negative-400 opacity-60 hover:opacity-100'}`}
+                              >
+                                {p.paid ? <CheckCircle2 size={12} /> : <Circle size={12} />}
+                              </button>
+                              {p.description && <span className={`truncate min-w-0 flex-1 text-left font-medium ${p.paid ? 'text-white/90' : 'text-negative-700/90 dark:text-negative-300/90'}`}>{p.description}</span>}
                               <span className="shrink-0 tabular-nums">-{fmtExact(p.amount)}</span>
-                            </button>
+                            </div>
                           ))}
                           </div>
                           <button
@@ -2323,17 +2398,31 @@ export function FinancialForecastView() {
                   </div>
 
                   {monthKeys.map(m => {
-                    const cutAmount = personData.monthly[m] || 0;
+                    const entries = (personData.entries[m] || []).filter(e => e.cut);
                     return (
                       <div key={m} className="w-[360px] shrink-0 border-r-2 border-ink-200 dark:border-ink-700 last:border-r-0 p-2 flex items-center justify-end">
-                        <div className="flex items-center gap-1 text-right">
-                          {cutAmount > 0 ? (
-                            <span className="font-bold text-negative-600 dark:text-negative-400">
-                              -{fmt(cutAmount)}
-                            </span>
-                          ) : (
-                            <span className="text-ink-500 dark:text-ink-400 text-xs font-medium">0</span>
-                          )}
+                        <div className="flex flex-col items-end gap-1 min-w-0 pr-7">
+                          {entries.map(e => (
+                            <div
+                              key={`${e.rowId}_${e.pillId}`}
+                              title={`Commission on ${e.rowName}: ${e.label}\n-${fmtExact(e.cut)}\n${e.paid ? 'Paid' : 'Pending payment'}\nCalculated from the collection; change it there`}
+                              className={`w-[250px] max-w-full justify-between px-2 py-1 rounded text-xs font-bold border shadow-2xs flex items-center gap-1.5 select-none ${e.paid
+                                ? 'bg-negative-700 text-white border-negative-800 dark:bg-negative-800 dark:text-negative-50 dark:border-negative-600'
+                                : 'bg-negative-50 text-negative-800 border-negative-200 dark:bg-negative-950/40 dark:text-negative-300 dark:border-negative-800/60'}`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => toggleCommissionPaid(e.rowId, m, e.pillId, personName)}
+                                aria-label={e.paid ? 'Mark commission as pending' : 'Mark commission as paid'}
+                                title={e.paid ? 'Paid · click to mark as pending' : 'Pending · click to mark as paid'}
+                                className={`shrink-0 -ml-0.5 rounded-full ${e.paid ? 'text-white' : 'text-negative-600 dark:text-negative-400 opacity-60 hover:opacity-100'}`}
+                              >
+                                {e.paid ? <CheckCircle2 size={12} /> : <Circle size={12} />}
+                              </button>
+                              <span className={`truncate min-w-0 flex-1 text-left font-medium ${e.paid ? 'text-white/90' : 'text-negative-700/90 dark:text-negative-300/90'}`}>{e.rowName}</span>
+                              <span className="shrink-0 tabular-nums">-{fmtExact(e.cut)}</span>
+                            </div>
+                          ))}
                         </div>
                       </div>
                     );
@@ -2362,6 +2451,25 @@ export function FinancialForecastView() {
               );
             })}
             <div className="w-[360px] shrink-0 bg-ink-100/60 dark:bg-ink-900/70 tabular-nums py-2.5 px-3 text-right text-negative-600 dark:text-negative-400">-{fmt(sumVisible(m => monthlyStats[m]?.totalOutflows || 0))}</div>
+          </div>
+          <div className="bg-ink-100/40 dark:bg-ink-950/40 border-t border-ink-200 dark:border-ink-800 divide-y divide-ink-100 dark:divide-ink-800 text-xs">
+            {([['outPaid', 'Payments made', 'Expenses and commissions marked paid (running costs not included)'], ['outPending', 'Payments pending', 'Expenses and commissions not paid yet (running costs not included)']] as const).map(([key, label, hint]) => (
+              <div key={key} className="flex items-center text-ink-600 dark:text-ink-400">
+                <div style={{ width: LABEL_W }} className={`shrink-0 sticky left-0 z-10 bg-ink-50 dark:bg-ink-950 ${FROZEN_EDGE} px-3.5 py-1.5 font-medium border-r-2 border-ink-200 dark:border-ink-700 flex items-center gap-1.5`} title={hint}>
+                  {key === 'outPaid' ? <CheckCircle2 size={12} className="text-negative-700 dark:text-negative-400" /> : <Clock size={12} className="text-negative-600 dark:text-negative-400" />}
+                  {label}
+                </div>
+                {monthKeys.map(m => {
+                  const v = monthlyStats[m]?.[key] || 0;
+                  return (
+                    <div key={m} className={`w-[360px] shrink-0 border-r-2 border-ink-200 dark:border-ink-700 last:border-r-0 px-3 py-1.5 text-right font-bold ${key === 'outPaid' ? 'text-negative-800 dark:text-negative-300' : 'text-negative-600 dark:text-negative-400'}`}>
+                      {v ? `-${fmt(v)}` : ''}
+                    </div>
+                  );
+                })}
+                <div className="w-[360px] shrink-0 bg-ink-100/60 dark:bg-ink-900/70 tabular-nums px-3 py-1.5 text-right font-bold text-ink-800 dark:text-ink-200">{(() => { const t = sumVisible(m => monthlyStats[m]?.[key] || 0); return t ? `-${fmt(t)}` : ''; })()}</div>
+              </div>
+            ))}
           </div>
 
           {/* Net Cash & Closing Bank Runway Footer */}
@@ -2500,6 +2608,7 @@ export function FinancialForecastView() {
         lineName={outflows.find(o => o.id === outflowPillEdit?.itemId)?.name || ''}
         monthLabel={outflowPillEdit ? formatMonthLabel(outflowPillEdit.month) : ''}
         pill={outflowPillEdit?.pill || null}
+        isNew={outflowPillEdit?.isNew}
         onSave={p => { if (outflowPillEdit) saveOutflowPill(outflowPillEdit.itemId, outflowPillEdit.month, p); }}
         onDelete={id => { if (outflowPillEdit) deleteOutflowPill(outflowPillEdit.itemId, outflowPillEdit.month, id); }}
         onClose={() => setOutflowPillEdit(null)}

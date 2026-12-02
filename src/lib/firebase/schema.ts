@@ -238,6 +238,7 @@ export interface ForecastPill {
   invoiceId?: string;
   // Collections only: payment received
   paid?: boolean;
+  commissionPaid?: string[]; // people whose commission on this collection has been paid out
 }
 
 // Custom group (e.g. "India", "Spain") that collapses rows together in the forecast
@@ -271,6 +272,7 @@ export interface ForecastOutflowPill {
   // so the line follows the fee proposal while keeping expenses you moved
   sourceKey?: string;
   autoMonth?: string;
+  paid?: boolean; // already paid out (the opening month's bank cash then already reflects it)
 }
 
 export interface ForecastOutflowItem {
