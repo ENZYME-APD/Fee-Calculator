@@ -21,6 +21,15 @@ export const CURRENCIES = [
   { code: 'AED', name: 'UAE Dirham (د.إ)' },
   { code: 'SAR', name: 'Saudi Riyal (﷼)' },
   { code: 'SGD', name: 'Singapore Dollar (S$)' },
+  { code: 'HKD', name: 'Hong Kong Dollar (HK$)' },
+  { code: 'NZD', name: 'New Zealand Dollar (NZ$)' },
+  { code: 'KRW', name: 'South Korean Won (₩)' },
+  { code: 'TWD', name: 'New Taiwan Dollar (NT$)' },
+  { code: 'QAR', name: 'Qatari Riyal (QR)' },
+  { code: 'BRL', name: 'Brazilian Real (R$)' },
+  { code: 'MXN', name: 'Mexican Peso (Mex$)' },
+  { code: 'ZAR', name: 'South African Rand (R)' },
+  { code: 'TRY', name: 'Turkish Lira (₺)' },
   { code: 'MYR', name: 'Malaysian Ringgit (RM)' },
   { code: 'THB', name: 'Thai Baht (฿)' }
 ];
