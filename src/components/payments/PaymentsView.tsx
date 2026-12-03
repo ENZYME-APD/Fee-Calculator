@@ -515,7 +515,8 @@ export function PaymentsView() {
                     <th className="font-medium px-3 py-2">Balance at start</th>
                     <th className="font-medium px-3 py-2">Paid</th>
                     <th className="font-medium px-3 py-2">To pay</th>
-                    <th className="font-medium px-4 py-2">Left after paying</th>
+                    <th className="font-medium px-3 py-2">Left after paying</th>
+                    <th className="font-medium px-4 py-2 bg-ink-50/60 dark:bg-ink-950/30">In {base}: start → left</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-ink-100 dark:divide-ink-800">
@@ -556,10 +557,36 @@ export function PaymentsView() {
                         <td className={`px-4 py-2 font-bold ${a.endNative !== undefined && a.endNative < 0 ? 'text-negative-700 dark:text-negative-300' : 'text-ink-800 dark:text-ink-100'}`}>
                           {a.endNative !== undefined ? nat(a.endNative) : ''}
                         </td>
+                        <td className="px-4 py-2 bg-ink-50/60 dark:bg-ink-950/30 text-xs whitespace-nowrap">
+                          {a.startBase !== undefined ? (
+                            <>
+                              <span className="text-ink-600 dark:text-ink-300">{money(a.startBase)}</span>
+                              <span className="text-ink-400 mx-1">→</span>
+                              <span className={`font-semibold ${a.endNative !== undefined && a.endNative < 0 ? 'text-negative-700 dark:text-negative-300' : 'text-ink-800 dark:text-ink-100'}`}>{money(r2(a.startBase - a.paid - a.pending))}</span>
+                            </>
+                          ) : a.start !== undefined ? <span className="text-warning-700 dark:text-warning-400">Add the rate</span> : ''}
+                        </td>
                       </tr>
                     );
                   })}
                 </tbody>
+                {accounts.some(a => a.startBase !== undefined) && (() => {
+                  const counted = accounts.filter(a => a.payer.inCash && a.startBase !== undefined);
+                  const start = r2(counted.reduce((t, a) => t + a.startBase!, 0));
+                  const left = r2(counted.reduce((t, a) => t + a.startBase! - a.paid - a.pending, 0));
+                  return (
+                    <tfoot>
+                      <tr className="border-t-2 border-ink-200 dark:border-ink-700 text-right tabular-nums">
+                        <td colSpan={6} className="text-left px-4 py-2 text-xs font-semibold text-ink-700 dark:text-ink-300">Total of company-cash accounts</td>
+                        <td className="px-4 py-2 bg-ink-50/60 dark:bg-ink-950/30 text-xs whitespace-nowrap">
+                          <span className="text-ink-600 dark:text-ink-300">{money(start)}</span>
+                          <span className="text-ink-400 mx-1">→</span>
+                          <span className={`font-bold ${left < 0 ? 'text-negative-700 dark:text-negative-300' : 'text-ink-900 dark:text-ink-50'}`}>{money(left)}</span>
+                        </td>
+                      </tr>
+                    </tfoot>
+                  );
+                })()}
               </table>
             </div>
             <p className="px-4 py-2 text-[11px] text-ink-500 dark:text-ink-400 border-t border-ink-100 dark:border-ink-800">Each account&apos;s payments are converted from {base} at its rate. &quot;Left after paying&quot; leaves out collections, which aren&apos;t assigned to an account; they are in the end-of-month cash above. Change who pays a line in the checklist to balance the accounts.</p>
