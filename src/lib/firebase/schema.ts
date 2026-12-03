@@ -279,6 +279,7 @@ export interface ForecastOutflowPill {
   sourceKey?: string;
   autoMonth?: string;
   paid?: boolean; // already paid out (the opening month's bank cash then already reflects it)
+  locked?: boolean; // a project expense whose amount or text was changed by hand: the proposal no longer overwrites it
 }
 
 export interface ForecastOutflowItem {
@@ -294,6 +295,7 @@ export interface ForecastOutflowItem {
   monthlyAdjustments?: Record<string, number>; // YYYY-MM -> +/- correction on top of the month's amount
   groupId?: string;
   paymentsSection?: string; // created by the Payments page for payments added there (its section there)
+  dismissed?: string[]; // project expenses deleted by hand (their sourceKey): not generated again from the proposal
 }
 
 export interface ForecastProfile {

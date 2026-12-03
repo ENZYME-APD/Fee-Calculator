@@ -455,6 +455,7 @@ export const ADMIN_WRITE_TOOLS: ToolDef[] = [
       if (!pill) throw new ToolError(`No expense with that id in "${line.name}" for ${month}.`);
       const rest = list.filter(p => p.id !== pill.id);
       if (rest.length) line.monthlyPills![month] = rest; else delete line.monthlyPills![month];
+      if (pill.sourceKey) line.dismissed = [...new Set([...(line.dismissed || []), pill.sourceKey])]; // not generated again from the proposal
       const summary = `Forecast: removed ${pill.amount}${pill.description ? ` (${pill.description})` : ''} from "${line.name}" in ${month}`;
       const changeId = await applyChange(ctx, 'remove_outflow_expense', summary, [forecastOp(profile)]);
       return done(summary + '.', changeId, { note: FORECAST_NOTE });

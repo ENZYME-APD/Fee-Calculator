@@ -262,7 +262,8 @@ function buildProjectCostPills(
  * proposal, new costs are added and removed ones dropped, but an expense moved to another month stays
  * there. Expenses added by hand (no source) are kept. Older lines are matched by description.
  */
-function mergeProjectPills(existing: Record<string, ForecastOutflowPill[]>, generated: Record<string, ForecastOutflowPill[]>) {
+function mergeProjectPills(existing: Record<string, ForecastOutflowPill[]>, generated: Record<string, ForecastOutflowPill[]>, dismissed: string[] = []) {
+  const gone = new Set(dismissed);
   const flat = (rec: Record<string, ForecastOutflowPill[]>) => Object.entries(rec || {}).flatMap(([month, list]) => (list || []).map(p => ({ month, p })));
   const old = flat(existing);
   const used = new Set<string>();
@@ -270,13 +271,15 @@ function mergeProjectPills(existing: Record<string, ForecastOutflowPill[]>, gene
   const put = (m: string, p: ForecastOutflowPill) => { (out[m] = out[m] || []).push(p); };
   const legacy = old.every(o => !o.p.sourceKey);
   flat(generated).forEach(({ month, p }) => {
+    if (p.sourceKey && gone.has(p.sourceKey)) return; // deleted by hand: stays deleted
     const match = old.find(o => !used.has(o.p.id) && o.p.sourceKey === p.sourceKey)
       || (legacy ? old.find(o => !used.has(o.p.id) && !o.p.sourceKey && o.p.description === p.description) : undefined);
     if (!match) { put(month, p); return; }
     used.add(match.p.id);
     // Moved by hand: it was placed somewhere other than where it was generated
     const moved = match.p.autoMonth ? match.month !== match.p.autoMonth : match.month !== month;
-    put(moved ? match.month : month, { ...match.p, amount: p.amount, description: p.description, sourceKey: p.sourceKey, autoMonth: month });
+    // Changed by hand: keeps its amount and text; otherwise follows the proposal
+    put(moved ? match.month : month, match.p.locked ? { ...match.p, sourceKey: p.sourceKey, autoMonth: month } : { ...match.p, amount: p.amount, description: p.description, sourceKey: p.sourceKey, autoMonth: month });
   });
   // Hand-added (or older, unmatched) expenses stay; generated ones whose cost is gone are dropped
   old.forEach(o => { if (!used.has(o.p.id) && !o.p.sourceKey) put(o.month, o.p); });
@@ -423,7 +426,7 @@ export function FinancialForecastView() {
           const proj = projs.find(p => p.id === line.projectId);
           if (!proj) return line;
           const generated = buildProjectCostPills(proj, allPhases.filter(ph => ph.projectId === proj.id), allCosts.filter(c => c.projectId === proj.id), allocs, mems, externalIds);
-          const merged = mergeProjectPills(line.monthlyPills || {}, generated);
+          const merged = mergeProjectPills(line.monthlyPills || {}, generated, line.dismissed);
           const strip = (r: Record<string, ForecastOutflowPill[]>) => JSON.stringify(Object.keys(r).sort().map(m => [m, r[m].map(p => [p.amount, p.description, p.sourceKey]).sort()]));
           if (strip(merged) === strip(line.monthlyPills || {}) && JSON.stringify(merged) === JSON.stringify(line.monthlyPills || {})) return line;
           changed = true;
@@ -868,7 +871,7 @@ export function FinancialForecastView() {
   };
   const applyCostLine = (row: ForecastRow, pills: Record<string, ForecastOutflowPill[]>, line: ForecastOutflowItem | null) => {
     if (line) {
-      setOutflows(prev => prev.map(o => (o.id === line.id ? { ...o, monthlyPills: pills } : o)));
+      setOutflows(prev => prev.map(o => (o.id === line.id ? { ...o, monthlyPills: pills, dismissed: undefined } : o))); // a reset brings back deleted expenses too
       return;
     }
     if (!Object.keys(pills).length) return;
@@ -1133,6 +1136,8 @@ export function FinancialForecastView() {
       if (o.id !== itemId) return o;
       const list = [...(o.monthlyPills?.[month] || [])];
       const i = list.findIndex(p => p.id === pill.id);
+      // A project expense changed by hand keeps the change when the proposal is refreshed
+      if (i >= 0 && pill.sourceKey && (list[i].amount !== pill.amount || (list[i].description || '') !== (pill.description || ''))) pill = { ...pill, locked: true };
       if (i >= 0) list[i] = pill; else list.push(pill);
       return { ...o, monthlyPills: { ...(o.monthlyPills || {}), [month]: list } };
     }));
@@ -1140,10 +1145,13 @@ export function FinancialForecastView() {
   const deleteOutflowPill = (itemId: string, month: string, pillId: string) => {
     setOutflows(prev => prev.map(o => {
       if (o.id !== itemId) return o;
+      const gone = (o.monthlyPills?.[month] || []).find(p => p.id === pillId);
       const list = (o.monthlyPills?.[month] || []).filter(p => p.id !== pillId);
       const monthlyPills = { ...(o.monthlyPills || {}) };
       if (list.length) monthlyPills[month] = list; else delete monthlyPills[month];
-      return { ...o, monthlyPills };
+      // A project expense deleted by hand isn't generated again from the proposal
+      const dismissed = gone?.sourceKey ? [...new Set([...(o.dismissed || []), gone.sourceKey])] : o.dismissed;
+      return { ...o, monthlyPills, ...(dismissed ? { dismissed } : {}) };
     }));
   };
   // Paid / pending: expenses, repeating amounts (made into an expense of that month) and commissions

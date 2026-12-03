@@ -128,7 +128,7 @@ export function PaymentsView() {
   const groupIdOf = (section: string) => (forecast?.groups || []).find(g => g.name === section)?.id;
   const setPillAmount = (outflowId: string, m: string, pillId: string, amount: number) => (p: Lines): Lines => ({
     ...p,
-    outflows: p.outflows.map(o => (o.id !== outflowId ? o : { ...o, monthlyPills: { ...(o.monthlyPills || {}), [m]: (o.monthlyPills?.[m] || []).map(x => (x.id === pillId ? { ...x, amount } : x)) } })),
+    outflows: p.outflows.map(o => (o.id !== outflowId ? o : { ...o, monthlyPills: { ...(o.monthlyPills || {}), [m]: (o.monthlyPills?.[m] || []).map(x => (x.id === pillId ? { ...x, amount, ...(x.sourceKey ? { locked: true } : {}) } : x)) } })),
   });
   const setPillPaid = (outflowId: string, m: string, pillId: string, paid: boolean, amount?: number) => (p: Lines): Lines => ({
     ...p,

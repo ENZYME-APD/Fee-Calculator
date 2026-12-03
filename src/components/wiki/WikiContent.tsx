@@ -17,7 +17,8 @@ import { ShieldAlert, Bookmark, Bot,
   Settings,
   Building,
   RefreshCw,
-  TrendingUp
+  TrendingUp,
+  Wallet
 } from 'lucide-react';
 
 export function WikiContent() {
@@ -150,6 +151,11 @@ export function WikiContent() {
                   <ChevronRight size={16} className="shrink-0" /> 11. AI Access (MCP)
                 </Link>
               </li>
+              <li>
+                <Link href="#payments-checklist" className="flex items-center gap-2 text-ink-600 dark:text-ink-400 hover:text-accent-600 dark:hover:text-accent-400 font-medium">
+                  <ChevronRight size={16} className="shrink-0" /> 12. Payments checklist (custom plan)
+                </Link>
+              </li>
             </ul>
           </div>
         </div>
@@ -220,10 +226,16 @@ export function WikiContent() {
                 <li>Fill in the project metadata: Name, Client, Total Square Meters, and Status.</li>
               </ol>
 
-              <h4 className="font-bold text-ink-900 dark:text-ink-200 mt-6 mb-2">Editing a Project</h4>
+              <h4 className="font-bold text-ink-900 dark:text-ink-200 mt-6 mb-2">Project settings</h4>
               <p>
-                To edit a project's details later, click the <strong>Settings (gear) icon</strong> next to the project name in the sidebar. You can update the client name, adjust the total square meters (which impacts sqm-based metrics), or archive the project entirely.
+                Open a project&apos;s settings with <strong>Edit details</strong> (next to its status at the top of Projects &amp; Phases, or in the ⋮ menu of the project list), or with the pencil next to the project name in the fee proposal. The status dropdown stays available outside the window for quick changes.
               </p>
+              <ul className="list-disc pl-5 space-y-2">
+                <li><strong>Details:</strong> name, status, area, start date and originator.</li>
+                <li><strong>Fee:</strong> choose <em>Cost + margin</em> (the fee is the team and expenses plus the margin set in the fee proposal) or <em>Fixed fee</em> and type the agreed fee. For a fixed fee, the fee proposal becomes a profitability check: add the team and expenses and see the margin left.</li>
+                <li><strong>Contract currency:</strong> for a project contracted in another currency, choose it and its rate (company currency per 1 unit). The agreed fee is then typed in that currency and keeps its value there when the rate changes; the company-currency amounts are recalculated, to the cent.</li>
+                <li><strong>Proposal details</strong> (client, attention, reference, dates, signatory) fill the fields of the document builder, and <strong>Commission on payments</strong> sets the project&apos;s default commission shares for the forecast.</li>
+              </ul>
 
               <h4 className="font-bold text-ink-900 dark:text-ink-200 mt-6 mb-2">Project Templates</h4>
               <p>
@@ -328,7 +340,8 @@ export function WikiContent() {
               <ul className="list-disc pl-5 space-y-2 mt-4">
                 <li><strong>Bottom-Up Method:</strong> Instead of guessing a flat fee and hoping it covers your costs, you calculate exactly how much time the project needs.</li>
                 <li><strong>Real-time Totals:</strong> The <em>Fee Proposal</em> tab aggregates every hour allocated across all phases, multiplies them by the external billing rates, and presents the final recommended fee to charge the client.</li>
-                <li><strong>Fixed fee:</strong> When a client has agreed a set amount, switch on <strong>Fixed</strong> next to <em>Total fee</em> and click the fee to type it. The profit margin is then calculated as (fee − cost) ÷ cost and turns red if costs exceed the fee. Phase fees, the payment schedule, documents and exports are scaled so they add up to the fixed amount. Switch it off to go back to cost + margin.</li>
+                <li><strong>Fixed fee:</strong> When a client has agreed a set amount, set it in Project settings → Fee, or switch on <strong>Fixed</strong> next to the fee and click it to type it (also at a fee of 0). The header then reads <em>Agreed fee</em>, and the profit margin is calculated as (fee − cost) ÷ cost, turning red if costs exceed the fee. Phase fees, the payment schedule, documents and exports are scaled so they add up to the fixed amount. Switch it off to go back to cost + margin.</li>
+                <li><strong>Two currencies:</strong> When a project has a contract currency, a switch next to <em>Load</em> shows the whole proposal in either currency, and amounts can be typed in either.</li>
                 <li><strong>Jump to the project:</strong> Click the project name at the top of the Fee Proposal canvas to open that project in <em>Projects &amp; Phases</em>.</li>
               </ul>
 
@@ -499,7 +512,17 @@ export function WikiContent() {
                       Download a native Microsoft Word <code>.docx</code> document or a beautiful multi-page PDF to send directly to your clients.
                     </p>
                   </div>
+                  <div className="bg-ink-50 dark:bg-ink-800/50 p-4 rounded-xl border border-ink-200 dark:border-ink-700">
+                    <h4 className="font-bold text-ink-800 dark:text-ink-200 mb-2 text-sm">Fields</h4>
+                    <p className="text-xs text-ink-600 dark:text-ink-400">
+                      Insert fields such as <code>{'{{client}}'}</code>, <code>{'{{ref}}'}</code>, <code>{'{{fee_total}}'}</code> or <code>{'{{fee_in_words}}'}</code> with <strong>Insert field</strong> in any text block or template. <strong>Preview</strong>, the PDF and the Word file fill them from the project; missing values are highlighted. Fill them in with <strong>Proposal details</strong> (per project) and Settings → <strong>Proposals</strong> (company: legal name, signatory, bank details, reference prefix, validity, charge-out rates).
+                    </p>
+                  </div>
                 </div>
+                <ul className="list-disc pl-5 space-y-2 text-sm text-ink-600 dark:text-ink-400">
+                  <li><strong>Editing templates:</strong> click the pencil on a saved template to change its name, heading and text. Blocks already in documents keep their text.</li>
+                  <li><strong>Currency:</strong> for a project with a contract currency, the switch at the top shows the document&apos;s amounts and fields in either currency.</li>
+                </ul>
               </div>
             </div>
           </div>
@@ -519,22 +542,18 @@ export function WikiContent() {
               </p>
               <img src="/screenshots/fee-proposal.jpg?v=20261016" alt="Fee Proposal header showing Total Cost, Profit Margin, and Total Fee for a project" className="w-full rounded-xl border border-ink-200 dark:border-ink-800 my-6 shadow-sm" />
               
-              <div className="grid sm:grid-cols-2 gap-4 mt-6">
+              <div className="grid sm:grid-cols-3 gap-4 mt-6">
                 <div className="p-4 border border-ink-200 dark:border-ink-700 rounded-xl">
-                  <h5 className="font-bold text-ink-900 dark:text-ink-50 mb-2">Total Internal Cost</h5>
-                  <p className="text-sm">The sum of all allocated hours multiplied by their respective <strong>Internal Rates</strong>. This is exactly what the project costs your company to execute.</p>
+                  <h5 className="font-bold text-ink-900 dark:text-ink-50 mb-2">Total cost</h5>
+                  <p className="text-sm">Allocated hours at each person&apos;s internal rate, plus direct costs: what the project costs your company.</p>
                 </div>
                 <div className="p-4 border border-ink-200 dark:border-ink-700 rounded-xl">
-                  <h5 className="font-bold text-ink-900 dark:text-ink-50 mb-2">Total External Fee</h5>
-                  <p className="text-sm">The sum of all allocated hours multiplied by their respective <strong>External Rates</strong>. This is what you charge the client.</p>
+                  <h5 className="font-bold text-ink-900 dark:text-ink-50 mb-2">Profit margin</h5>
+                  <p className="text-sm">The margin in large, and the profit amount (fee − cost) underneath. With a fixed fee it is calculated from the agreed fee and turns red when costs exceed it.</p>
                 </div>
                 <div className="p-4 border border-ink-200 dark:border-ink-700 rounded-xl">
-                  <h5 className="font-bold text-ink-900 dark:text-ink-50 mb-2">Gross Profit</h5>
-                  <p className="text-sm">The difference between the External Fee and the Internal Cost. Your actual monetary gain.</p>
-                </div>
-                <div className="p-4 border border-ink-200 dark:border-ink-700 rounded-xl">
-                  <h5 className="font-bold text-ink-900 dark:text-ink-50 mb-2">Margin (%)</h5>
-                  <p className="text-sm">The Gross Profit expressed as a percentage of the External Fee. High margins indicate healthy profitability.</p>
+                  <h5 className="font-bold text-ink-900 dark:text-ink-50 mb-2">Total fee / Agreed fee</h5>
+                  <p className="text-sm">The fee from cost + margin, or the agreed fee of a fixed-fee project. The same header appears in Projects &amp; Phases.</p>
                 </div>
               </div>
             </div>
@@ -563,6 +582,9 @@ export function WikiContent() {
                 <li>You can add payments manually by specifying a name, a target date, and a percentage of the total fee.</li>
                 <li>The system will automatically convert that percentage into a monetary value based on the total project fee calculated in Step 5.</li>
                 <li><strong>Fixed amounts:</strong> Switch the schedule from <em>% of fee</em> to <em>Fixed amounts</em> to type each milestone as an amount instead. Its percentage is then calculated from the fee, and the total shows how much is allocated out of the fee. Switching converts the existing milestones at today&apos;s values.</li>
+                <li><strong>Missing or over:</strong> With fixed amounts, a line under the total shows how much is missing to reach the fee (or how much it is over). Click <strong>Add as final payment</strong> to add the missing amount as the last milestone.</li>
+                <li><strong>Order:</strong> Move a milestone up or down with the arrows next to it.</li>
+                <li><strong>Contract currency:</strong> For a project in another currency, use the switch at the top right of Projects &amp; Phases to see and type amounts in either currency; fixed amounts keep their contract value when the rate changes.</li>
                 <li><strong>Clear:</strong> Removes every milestone, for example after applying a preset you don&apos;t want.</li>
               </ol>
 
@@ -649,6 +671,15 @@ export function WikiContent() {
                 <li><strong>Employee Benefits:</strong> Health insurance, retirement contributions, training budgets, and team building events.</li>
               </ul>
 
+              <h4 className="font-bold text-ink-900 dark:text-ink-200 mt-6 mb-2">When each overhead is paid</h4>
+              <p>Under each item, set how its money actually goes out. This only changes <em>when</em> the cash appears in the forecast and the Payments checklist; rates and overhead per person always use the full yearly cost.</p>
+              <ul className="list-disc pl-5 space-y-2">
+                <li><strong>Monthly</strong> (default): a twelfth of the yearly cost every month.</li>
+                <li><strong>Quarterly</strong> from a month, or <strong>yearly</strong> in a month: the full payment only in those months (e.g. insurance in March).</li>
+                <li><strong>As a budget:</strong> an allowance with no fixed date, such as travel or conferences.</li>
+                <li><strong>By bank transfer</strong>, <strong>company card</strong> (it becomes part of the card&apos;s monthly bill) or <strong>claims</strong> (paid back to people: the real claims in the forecast carry it; only future months get a twelfth as an estimate, so nothing is counted twice).</li>
+              </ul>
+
               <h4 className="font-bold text-ink-900 dark:text-ink-200 mt-6 mb-2">2. Factoring in Non-Billable Hours</h4>
               <p>Your team members are not 100% billable. They take time off and perform internal tasks that clients do not pay for. You must distribute the cost of these non-billable hours across the billable hours.</p>
               <ul className="list-disc pl-5 space-y-2">
@@ -692,7 +723,7 @@ export function WikiContent() {
                 <li><strong>Months and stages:</strong> Each month has three columns. <em>Invoiced</em> is your invoicing schedule: every invoice you send that month. It is for reference and never counts as cash. <em>Possible</em> is money that may come in that month, and <em>Collections</em> is money you expect to receive. To forecast a payment, drag the invoice onto Collections or Possible in the month you expect it: it is copied there and stays linked to the invoice (one per invoice; dragging the invoice again moves that copy). Invoices only move between invoice months, and Possible or Collections entries never become invoices. The last column totals the months on screen.</li>
                 <li><strong>Paid or waiting:</strong> Click the circle on a Collections entry (or use the toggle when editing it) to mark it paid. Paid entries turn dark green, and the invoice they came from shows a tick. The summary shows <em>Payments received</em> and <em>Payments expected</em> each month. In the month of your opening bank balance only expected payments are added, as the balance already includes what was received. Possible entries can&apos;t be marked paid.</li>
                 <li><strong>Commission:</strong> A payment can carry several commission shares (e.g. 30% to one person and 10% to another): each person gets an outflow line with their cut of what is collected. Set a default split in Project settings → Commission on payments; new entries of that project start with it, and <em>Apply to all entries</em> under the project row applies it to every entry.</li>
-                <li><strong>Project expenses lines</strong> follow the fee proposal each time the forecast opens: new costs are added, changed ones updated and removed ones dropped. An expense you moved to another month stays there.</li>
+                <li><strong>Project expenses lines</strong> follow the fee proposal each time the forecast opens: new costs are added, changed ones updated and removed ones dropped. Your own changes stay: an expense you moved stays in its month, one whose amount or text you changed keeps it, and one you deleted isn&apos;t added again. <strong>Reset row</strong> on the project&apos;s income row brings the line back to the proposal, deleted expenses included.</li>
                 <li><strong>Contract currency:</strong> In Project settings, a project contracted in another currency (e.g. EUR) gets that currency and a rate. The fee proposal, payment schedule and document builder then show a switch between both currencies, and amounts can be typed in either. The fixed fee and fixed payments keep their contract value when you change the rate; the forecast and dashboard stay in the company currency.</li>
                 <li><strong>Amounts are pills:</strong> Click the + in a cell to add an amount, click a pill to edit it, and drag a pill to move it to another month, stage or row. Hold <strong>Alt</strong> (Option on a Mac) while dragging to copy it instead.</li>
                 <li><strong>Scenarios:</strong> <em>Conservative</em> counts collections only, <em>Expected</em> adds Possible amounts weighted by the percentage at the top, and <em>Optimistic</em> adds all Possible amounts in full. Invoiced amounts are never included.</li>
@@ -710,8 +741,9 @@ export function WikiContent() {
 
               <h4 className="font-bold text-ink-900 dark:text-ink-200 mt-6 mb-2">Outflows</h4>
               <ul className="list-disc pl-5 space-y-2">
-                <li><strong>Running costs:</strong> Linked by default to your internal team&apos;s monthly salaries (Team Resources, external categories excluded) plus active overhead items divided by 12 (Overheads Calculator), and updated whenever those pages change. Use the <strong>± adjust</strong> box to correct a single month, or <strong>Unlink</strong> to type amounts yourself.</li>
+                <li><strong>Running costs:</strong> Linked by default to your internal team&apos;s salaries (Team Resources, external categories excluded) and your overheads in the months they are paid (see <em>When each overhead is paid</em>): transfers in their months, the company card&apos;s bill, and claims budgets for future months. With the Payments checklist, each month also follows it: salaries or fixed costs changed for that month, amounts moved to a later month, the card statement and repeating payments. Hover a month to see its breakdown. Use the <strong>± adjust</strong> box (positive or negative) to correct a single month, or <strong>Unlink</strong> to type amounts yourself.</li>
                 <li><strong>Project expenses:</strong> Costs that only happen because a project runs aren&apos;t in the running costs line, so <strong>Sync projects</strong> adds a <em>Project expenses</em> line for each Active project, all in a <em>Project expenses</em> group you can fold away. It holds the project&apos;s direct costs and the hours of people in external team categories (consultants, partner studios), priced at the rates locked in the proposal. Consultants and external team appear at the end of their phase; trips, renderings and other direct costs are spread over the months the phase runs. Each one is its own expense, so you can drag it to the month it will really be paid. <strong>Reset row</strong> on the project&apos;s income row rebuilds this line after the proposal changes.</li>
+                <li><strong>Payments page lines:</strong> payments added on the Payments checklist, and unpaid amounts moved to a later month there, appear as expenses in their group (in a line called <em>Added on the Payments page</em>), or in <em>Salary payments</em>, <em>Other fixed costs</em> or <em>Commissions</em>.</li>
                 <li><strong>Other lines:</strong> Click <strong>Add outflow</strong> on the Outflows bar for debt repayments, profit shares or any other cost. Click a line&apos;s name to rename it. Add expenses to a month with its <strong>+</strong>: each one has an amount and an optional description, shown as a preview in the cell. Several expenses in a month add up. Click an expense to edit it, drag it to another month or line, or hold <strong>Alt</strong> while dragging to copy it.</li>
               </ul>
 
@@ -778,7 +810,10 @@ export function WikiContent() {
                 <li><strong>Team (admins only):</strong> add people and change their position, salary, overheads, category or non-billable share. The cost per hour is recalculated as (monthly salary + overheads) ÷ 160. Allocations already made keep the rate agreed at the time.</li>
                 <li><strong>Overheads (admins only):</strong> add, change or remove overhead items, set the income target and working hours, and sync overheads to the team&apos;s rates.</li>
                 <li><strong>Forecast lines (admins only):</strong> delete an income or expense line with all its amounts (never the fixed operational burn).</li>
-                <li><strong>Forecast outflows (admins only):</strong> add expense lines, add or remove expenses in a month, and add + or − corrections, for example on the fixed operational burn.</li>
+                <li><strong>Forecast outflows (admins only):</strong> add expense lines, add or remove expenses in a month, mark them paid or pending, and add + or − corrections, for example on the fixed operational burn.</li>
+                <li><strong>Overhead timing (admins only):</strong> set when each overhead is paid (monthly, quarterly, yearly or budget) and how (bank, card or claims).</li>
+                <li><strong>Contract currency:</strong> set or remove a project&apos;s contract currency and rate, and its fixed fee in that currency.</li>
+                <li><strong>Document templates:</strong> list, save and delete the document builder&apos;s saved templates.</li>
                 <li>It can&apos;t delete projects, phases or people, or change users or billing. Viewers can only connect read-only.</li>
               </ul>
 
@@ -798,7 +833,7 @@ export function WikiContent() {
               <h4 className="font-bold text-ink-900 dark:text-ink-200 mt-6 mb-2">What the assistant can see</h4>
               <ul className="list-disc pl-5 space-y-2">
                 <li><strong>Everyone:</strong> the company overview and pipeline by status, projects with their cost, fee and margin, each project&apos;s phases, hours, direct costs and payment schedule, and the team list (names, positions and categories).</li>
-                <li><strong>Admins only:</strong> salaries, overheads and hourly rates per person, the overheads model, and the month-by-month cash-flow forecast with closing bank cash.</li>
+                <li><strong>Admins only:</strong> salaries, overheads and hourly rates per person, the overheads model, the month-by-month cash-flow forecast with closing bank cash and paid / pending payments, and (with the custom plan) the Payments checklist of any month with its accounts.</li>
                 <li>Keys and connected apps work with your account&apos;s current role and company. If your role changes, or you are removed from the company, they follow straight away.</li>
               </ul>
 
@@ -808,6 +843,59 @@ export function WikiContent() {
                   Anyone with your key can do what the key allows, so treat it like a password. Signing in is safer than a key, because nothing has to be copied. Use one key per assistant, and revoke it in Settings → AI access if it leaks or you stop using it. The list shows when each key was last used. When you share a conversation, remember the assistant may have shown figures from your account in it.
                 </p>
               </div>
+            </div>
+          </section>
+
+          <hr className="border-ink-200 dark:border-ink-800" />
+
+          <section id="payments-checklist" className="scroll-mt-32">
+            <div className="flex items-center gap-4 mb-6">
+              <div className="p-2 bg-accent-100 dark:bg-accent-900/30 rounded-lg">
+                <Wallet size={24} className="text-accent-600 dark:text-accent-400" />
+              </div>
+              <h2 className="text-2xl font-bold text-ink-900 dark:text-ink-50">12. Payments checklist (custom plan)</h2>
+            </div>
+
+            <div className="prose prose-ink dark:prose-invert max-w-none text-ink-600 dark:text-ink-400">
+              <p>
+                The <strong>Payments</strong> page lists, month by month, everything the company has to pay (salaries, fixed costs, suppliers and consultants, claims, commissions) against the cash in its accounts. It is part of a custom plan, switched on per company, and visible to admins only. It works from the same data as the Financial forecast, so the two always agree.
+              </p>
+
+              <h4 className="font-bold text-ink-900 dark:text-ink-200 mt-6 mb-2">Where the lines come from</h4>
+              <ul className="list-disc pl-5 space-y-2">
+                <li><strong>Salaries:</strong> the internal team in Team Resources, grouped by team.</li>
+                <li><strong>Fixed costs:</strong> overhead items in the months they are paid, grouped by overhead category. Items paid by card make up the <strong>Company card</strong> line; budgets paid through claims are left to the claims.</li>
+                <li><strong>Forecast expenses:</strong> every expense in the forecast&apos;s outflow lines (claims, consultants, project expenses, other lines), in their forecast group, and each line&apos;s every-month amount. The forecast&apos;s running-costs line isn&apos;t listed, as salaries and fixed costs replace it here.</li>
+                <li><strong>Commissions:</strong> one line per person and collection.</li>
+                <li><strong>Payments added here</strong> and <strong>repeating payments</strong> (see below).</li>
+              </ul>
+
+              <h4 className="font-bold text-ink-900 dark:text-ink-200 mt-6 mb-2">Ticking payments</h4>
+              <ul className="list-disc pl-5 space-y-2">
+                <li>Click the circle to mark a line paid. Forecast expenses and commissions are marked paid in the forecast too, and the other way round.</li>
+                <li><strong>Paid so far:</strong> if only part was paid, type how much; the line shows what is left.</li>
+                <li><strong>Move to next month</strong> (arrow, or <em>Move unpaid</em> for the whole month): what is unpaid becomes an expense of next month in the forecast, for example a deferred salary. A forecast expense moves itself. Click <em>Moved to …</em> to undo.</li>
+                <li><strong>Amounts:</strong> click a salary or fixed cost&apos;s amount to change it for that month only (marked with *). Click the card&apos;s amount to enter its statement. Forecast expenses can be changed here too, and change in the forecast.</li>
+                <li><strong>Add payment:</strong> a one-off payment (a conference fee, a supplier invoice) goes into the forecast as an expense of the month, in the group you choose: Salaries, Fixed costs, a forecast group, or <em>+ New group</em>, which creates the group in the forecast. Choose <strong>Repeat</strong> every month or every 3 months (optionally until a month) for loans, tax instalments or deferred salaries; repeating payments count in the forecast&apos;s running-costs line, and the bin stops them from a month on.</li>
+              </ul>
+
+              <h4 className="font-bold text-ink-900 dark:text-ink-200 mt-6 mb-2">Accounts and payers</h4>
+              <ul className="list-disc pl-5 space-y-2">
+                <li>Click <strong>Accounts</strong> to add each bank account in its currency (e.g. SGD, HKD, USD, EUR), and other payers such as a partner&apos;s own company. Untick <strong>Company cash</strong> for payers outside the company: they are listed but don&apos;t reduce its cash.</li>
+                <li>Each month, type every account&apos;s opening balance in its own currency. Rates are company currency per 1 unit: type them or click <strong>Get today&apos;s rates</strong> (European Central Bank). Each month starts from the last rates used.</li>
+                <li><strong>Who pays</strong> is chosen per line in the checklist, month by month; the next month starts from your last choice. Use the <strong>split</strong> button on a salary or fixed cost to divide it between payers that month (e.g. part from the company, part from a partner&apos;s company).</li>
+                <li>The Accounts table shows, per account and in its currency, the opening balance, what it paid, what it still has to pay and what is left. Collections aren&apos;t assigned to an account, so they only count in the month&apos;s total cash.</li>
+                <li>Also in Accounts: switch on the <strong>Company card</strong> (one line under Fixed costs every month) and tick which teams count as <strong>Partners</strong>.</li>
+              </ul>
+
+              <h4 className="font-bold text-ink-900 dark:text-ink-200 mt-6 mb-2">The summary</h4>
+              <ul className="list-disc pl-5 space-y-2">
+                <li><strong>Bank cash at the start</strong> of the month: the sum of the accounts that count as company cash (or one figure you type, or the forecast&apos;s opening bank cash).</li>
+                <li><strong>Cash now:</strong> plus collections received, minus what has been paid.</li>
+                <li><strong>Still to pay:</strong> split into team salaries, partners and everything else.</li>
+                <li><strong>Cash at the end of the month:</strong> plus collections still expected, minus what is still to pay. It turns red, with the shortfall, if it goes below zero.</li>
+                <li><strong>Counting groups:</strong> the eye on a section or team header leaves it out of the totals and account balances (it stays listed, greyed). Sections and teams fold away by clicking their header.</li>
+              </ul>
             </div>
           </section>
 
