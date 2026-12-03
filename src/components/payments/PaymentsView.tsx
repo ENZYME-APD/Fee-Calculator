@@ -356,19 +356,28 @@ export function PaymentsView() {
     <div className="h-full overflow-y-auto">
       <div className="max-w-6xl mx-auto px-6 py-8 space-y-6">
         {/* Header */}
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
+        <div className="flex items-start justify-between gap-6">
+          <div className="min-w-0">
             <h1 className="text-2xl font-bold text-ink-900 dark:text-ink-100 tracking-tight">Payments</h1>
-            <p className="text-sm text-ink-500 dark:text-ink-400 mt-1">What has to be paid this month (salaries, fixed costs, suppliers and consultants, commissions) against the cash you have.</p>
+            <p className="text-sm text-ink-500 dark:text-ink-400 mt-1 max-w-md">What has to be paid this month (salaries, fixed costs, suppliers and consultants, commissions) against the cash you have.</p>
           </div>
-          <div className="flex items-center gap-2">
-            <div className="flex items-center rounded-xl border border-ink-200 dark:border-ink-800 bg-white dark:bg-ink-900">
-              <button onClick={() => setMonth(nextMonth(month, -1))} className="p-2 text-ink-500 hover:text-ink-800 dark:hover:text-ink-200" aria-label="Previous month"><ChevronLeft size={16} /></button>
-              <span className="px-2 text-sm font-semibold text-ink-800 dark:text-ink-200 min-w-[90px] text-center">{monthLabel(month)}</span>
-              <button onClick={() => setMonth(nextMonth(month))} className="p-2 text-ink-500 hover:text-ink-800 dark:hover:text-ink-200" aria-label="Next month"><ChevronRight size={16} /></button>
+          <div className="flex flex-col items-end gap-1 shrink-0">
+            <div className="flex items-center gap-2">
+              <div className="flex items-center rounded-xl border border-ink-200 dark:border-ink-800 bg-white dark:bg-ink-900">
+                <button onClick={() => setMonth(nextMonth(month, -1))} className="p-2 text-ink-500 hover:text-ink-800 dark:hover:text-ink-200" aria-label="Previous month"><ChevronLeft size={16} /></button>
+                <span className="px-2 text-sm font-semibold text-ink-800 dark:text-ink-200 w-[90px] text-center">{monthLabel(month)}</span>
+                <button onClick={() => setMonth(nextMonth(month))} className="p-2 text-ink-500 hover:text-ink-800 dark:hover:text-ink-200" aria-label="Next month"><ChevronRight size={16} /></button>
+              </div>
+              <SecondaryButton onClick={() => setPayersOpen(true)} className="flex items-center gap-1.5"><Settings2 size={14} /> Accounts</SecondaryButton>
             </div>
-            {month !== thisMonth() && <button onClick={() => setMonth(thisMonth())} className="text-xs font-semibold text-accent-700 dark:text-accent-400 hover:underline">This month</button>}
-            <SecondaryButton onClick={() => setPayersOpen(true)} className="flex items-center gap-1.5"><Settings2 size={14} /> Accounts</SecondaryButton>
+            {/* Always takes its line, so the header doesn't move between months */}
+            <button
+              onClick={() => setMonth(thisMonth())}
+              className={`text-xs font-semibold text-accent-700 dark:text-accent-400 hover:underline ${month === thisMonth() ? 'invisible' : ''}`}
+              tabIndex={month === thisMonth() ? -1 : 0}
+            >
+              Back to this month
+            </button>
           </div>
         </div>
 
