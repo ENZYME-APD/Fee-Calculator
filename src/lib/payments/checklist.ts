@@ -2,13 +2,14 @@ import {
   ForecastProfile, OverheadsProfile, PaymentLineState, PaymentMonth, PaymentPayer, PaymentSplit, TeamCategory, TeamMember,
 } from '@/lib/firebase/schema';
 import { pillShares } from '@/lib/forecast/collections';
+import { CARD_KEY, overheadDue, recurringDue, scheduleOf, viaOf } from './schedule';
 
 // The month's payments checklist, built from the sources each time: salaries (Team resources),
 // fixed costs (Overheads, yearly cost / 12), expenses and repeating amounts of the forecast's
 // outflow lines, commissions on the month's collections, and lines added by hand.
 // The forecast's running-costs line is not listed: salaries and fixed costs replace it here.
 
-export type PaymentKind = 'salary' | 'overhead' | 'expense' | 'repeating' | 'commission' | 'manual';
+export type PaymentKind = 'salary' | 'overhead' | 'card' | 'recurring' | 'expense' | 'repeating' | 'commission' | 'manual';
 
 export interface PaymentLine {
   key: string; // state key in the month
@@ -35,6 +36,8 @@ export interface PaymentLine {
   person?: string;
   manualId?: string;
   carriedFrom?: string;
+  recurringId?: string;
+  breakdown?: { name: string; amount: number }[]; // what the card bill is made of (estimate)
 }
 
 export interface PaymentSection { title: string; lines: PaymentLine[] }
@@ -116,7 +119,7 @@ export function buildChecklist(args: {
     const remaining = paid || movedTo ? 0 : r2(amount - paidAmount);
     const { paidFlag: _ignored, ...rest } = l;
     void _ignored;
-    const line: PaymentLine = { ...rest, amount, paid, paidAmount, remaining, movedTo, state, payerId: l.payerFixed ? l.payerId : l.manualId ? resolvePayer(forecast, month, undefined, l.payerId) : resolvePayer(forecast, month, l.sourceKey, paid ? state.payerId : undefined) };
+    const line: PaymentLine = { ...rest, amount, paid, paidAmount, remaining, movedTo, state, payerId: l.payerFixed ? l.payerId : l.manualId || l.recurringId ? resolvePayer(forecast, month, undefined, l.payerId) : resolvePayer(forecast, month, l.sourceKey, paid ? state.payerId : undefined) };
     if (!amount && !paid && !l.manualId) return; // nothing to pay this month
     if (!sections.has(l.section)) sections.set(l.section, []);
     sections.get(l.section)!.push(line);
@@ -139,10 +142,34 @@ export function buildChecklist(args: {
     .sort((a, b) => (a.cat?.order ?? 999) - (b.cat?.order ?? 999) || (a.cat?.name || '').localeCompare(b.cat?.name || '') || a.m.name.localeCompare(b.m.name))
     .forEach(({ m, cat }) => addSplit(`salary:${m.id}`, 'salary', SALARIES, cat?.name || 'No team', m.name, m.position, m.salary || 0));
 
-  // Fixed costs: active overhead items, a twelfth of their yearly cost
+  // Fixed costs paid by transfer, in the months they are due. Items on the company card make up
+  // its bill (one line); budgets spent through claims are left to the claims themselves.
+  const cardItems: { name: string; amount: number }[] = [];
   (overheads?.categories || []).forEach(c => (c.items || []).forEach(i => {
-    if (i.isActive === false || !(i.yearlyCost > 0)) return;
-    addSplit(`overhead:${i.id}`, 'overhead', FIXED, c.name, i.name, undefined, r2(i.yearlyCost / 12));
+    const due = overheadDue(i, month);
+    if (!due) return;
+    const via = viaOf(i);
+    if (via === 'card') { cardItems.push({ name: i.name, amount: due }); return; }
+    if (via === 'claims') return;
+    const s = scheduleOf(i);
+    addSplit(`overhead:${i.id}`, 'overhead', FIXED, c.name, i.name, s === 'yearly' ? 'Yearly' : s === 'quarterly' ? 'Quarterly' : s === 'budget' ? 'Budget' : undefined, due);
+  }));
+  const card = forecast?.paymentsSetup?.card;
+  const cardEstimate = r2(cardItems.reduce((t, x) => t + x.amount, 0));
+  if (cardEstimate > 0 || states[CARD_KEY]?.amount !== undefined) {
+    add({
+      key: CARD_KEY, sourceKey: CARD_KEY, kind: 'card', section: FIXED, group: 'Company card', name: card?.name || 'Company card',
+      detail: states[CARD_KEY]?.amount !== undefined ? `Statement · estimate ${cardEstimate.toLocaleString('en-US')}` : `Estimate from ${cardItems.length} item${cardItems.length === 1 ? '' : 's'}: enter the statement`,
+      calculated: cardEstimate, breakdown: cardItems,
+    });
+  }
+
+  // Repeating payments added on this page
+  (forecast?.paymentsSetup?.recurring || []).filter(r => recurringDue(r, month)).forEach(r => add({
+    key: `recurring:${r.id}`, kind: 'recurring', section: r.section || OTHER,
+    group: r.section === SALARIES || r.section === FIXED ? 'Repeating' : undefined,
+    name: r.name, detail: [r.note, r.every === 3 ? 'Every 3 months' : 'Every month'].filter(Boolean).join(' · '),
+    calculated: r.amount, recurringId: r.id, ...(r.payerId ? { payerId: r.payerId } : {}),
   }));
 
   // Forecast outflow lines (not the running-costs line): expenses, else the repeating amount

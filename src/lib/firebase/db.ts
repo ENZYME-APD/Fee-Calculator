@@ -842,6 +842,7 @@ export class OverheadsConflictError extends Error {}
 /** Saves the overheads. With expectedUpdatedAt, refuses if the stored copy changed since. Returns the updatedAt it wrote. */
 export const updateOverheadsProfile = async (profile: Partial<OverheadsProfile>, expectedUpdatedAt?: number | null): Promise<number> => {
   const companyId = requireCompanyId();
+  profile = JSON.parse(JSON.stringify(profile)); // nested undefined (e.g. an item's cleared payment month) would reject the write
   const q = query(collection(db, 'overheadsProfile'), where('companyId', '==', companyId));
   const snap = await getDocs(q);
   const updatedAt = Date.now();

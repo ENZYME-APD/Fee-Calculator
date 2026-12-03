@@ -164,6 +164,9 @@ export const ADMIN_WRITE_TOOLS: ToolDef[] = [
         yearly_cost: { type: 'number', description: 'Cost per year.' },
         active: { type: 'boolean', description: 'Inactive items stay listed but don\'t count. Default true for new items.' },
         new_name: { type: 'string', description: 'Rename the item.' },
+        schedule: { type: 'string', enum: ['monthly', 'quarterly', 'yearly', 'budget'], description: 'When the money goes out (Payments page and forecast timing). Rates always use the yearly cost.' },
+        pay_month: { type: 'integer', description: '1–12: month of the yearly payment, or of the first quarterly one.' },
+        paid_via: { type: 'string', enum: ['bank', 'card', 'claims'], description: 'Bank transfer; company card (part of its monthly bill); or claims (left to the actual claims, estimated only for future months).' },
       },
       required: ['category', 'item'],
       additionalProperties: false,
@@ -192,9 +195,16 @@ export const ADMIN_WRITE_TOOLS: ToolDef[] = [
         if (cost !== undefined) { changed.push(`${item.yearlyCost} → ${cost}/year`); item.yearlyCost = cost; }
         if (typeof args.active === 'boolean') { item.isActive = args.active; changed.push(args.active ? 'active' : 'inactive'); }
         const rename = str(args, 'new_name'); if (rename) { changed.push(`renamed to ${rename}`); item.name = rename; }
-        if (!changed.length) throw new ToolError('Say what to change.');
+        if (!changed.length && !args.schedule && !args.pay_month && !args.paid_via) throw new ToolError('Say what to change.');
         summary = `Overheads: ${itemName} in ${cat.name}: ${changed.join(', ')}`;
       }
+      // Payment timing
+      const sched = str(args, 'schedule');
+      if (sched) { if (!['monthly', 'quarterly', 'yearly', 'budget'].includes(sched)) throw new ToolError('schedule is monthly, quarterly, yearly or budget.'); item.schedule = sched === 'monthly' ? undefined : sched as NonNullable<typeof item.schedule>; summary += `, paid ${sched}`; }
+      const pm = num(args, 'pay_month');
+      if (pm !== undefined) { if (!(pm >= 1 && pm <= 12)) throw new ToolError('pay_month is 1–12.'); item.payMonth = Math.round(pm); summary += `, from month ${item.payMonth}`; }
+      const via = str(args, 'paid_via');
+      if (via) { if (!['bank', 'card', 'claims'].includes(via)) throw new ToolError('paid_via is bank, card or claims.'); item.paidVia = via as NonNullable<typeof item.paidVia>; summary += ` by ${via}`; }
       const changeId = await applyChange(ctx, 'set_overhead_item', summary, [await overheadsOp(data, profile)]);
       return done(summary + '.', changeId, { note: `Hourly rates are unchanged until sync_overheads_to_team. ${OVERHEADS_NOTE}` });
     },

@@ -659,8 +659,8 @@ export default function OverheadsPage() {
                             <div className="w-24 text-right pr-6">Yearly total</div>
                           </div>
                           {cat.items.map(item => (
-
-                              <div key={item.id} className={`flex items-center gap-3 ${!item.isActive ? 'opacity-50' : ''}`}>
+                              <React.Fragment key={item.id}>
+                              <div className={`flex items-center gap-3 ${!item.isActive ? 'opacity-50' : ''}`}>
                                 <input 
                                   type="checkbox" 
                                   checked={item.isActive}
@@ -698,6 +698,8 @@ export default function OverheadsPage() {
                                   <Trash2 size={14} />
                                 </button>
                               </div>
+                              <PaymentTiming item={item} onChange={u => updateItem(cat.id, item.id, u)} />
+                              </React.Fragment>
                             ))}
                           </div>
                         )}
@@ -734,3 +736,51 @@ export default function OverheadsPage() {
   );
 }
 
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** When an overhead is actually paid, for the Payments page and the forecast (rates still use the yearly cost). */
+function PaymentTiming({ item, onChange }: { item: OverheadItem; onChange: (u: Partial<OverheadItem>) => void }) {
+  const schedule = item.schedule || 'monthly';
+  const via = item.paidVia || (schedule === 'budget' ? 'card' : 'bank');
+  const sel = 'bg-transparent text-[11px] text-ink-500 dark:text-ink-400 hover:text-ink-800 dark:hover:text-ink-200 rounded cursor-pointer focus:outline-none';
+  return (
+    <div className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-7 -mt-1 mb-1 ${!item.isActive ? 'opacity-50' : ''}`}>
+      <span className="text-[11px] text-ink-400">Paid</span>
+      <select
+        value={schedule}
+        onChange={e => {
+          const v = e.target.value as NonNullable<OverheadItem['schedule']>;
+          onChange({ schedule: v === 'monthly' ? undefined : v, ...(v === 'budget' && via === 'bank' ? { paidVia: 'card' } : {}), ...(v !== 'budget' && via === 'claims' ? { paidVia: undefined } : {}) });
+        }}
+        className={sel}
+        aria-label="How often it is paid"
+      >
+        <option value="monthly">monthly</option>
+        <option value="quarterly">quarterly</option>
+        <option value="yearly">yearly</option>
+        <option value="budget">as a budget</option>
+      </select>
+      {(schedule === 'yearly' || schedule === 'quarterly') && (
+        <>
+          <span className="text-[11px] text-ink-400">{schedule === 'yearly' ? 'in' : 'from'}</span>
+          <select value={item.payMonth || 1} onChange={e => onChange({ payMonth: Number(e.target.value) })} className={sel} aria-label="Payment month">
+            {MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}
+          </select>
+        </>
+      )}
+      <span className="text-[11px] text-ink-400">by</span>
+      <select
+        value={via}
+        onChange={e => onChange({ paidVia: e.target.value === 'bank' && schedule !== 'budget' ? undefined : e.target.value as OverheadItem['paidVia'] })}
+        className={sel}
+        aria-label="How it is paid"
+        title="Card: part of the company card's monthly bill. Claims: paid back to people through claims."
+      >
+        {schedule !== 'budget' && <option value="bank">bank transfer</option>}
+        <option value="card">company card</option>
+        <option value="claims">claims</option>
+      </select>
+    </div>
+  );
+}

@@ -203,6 +203,11 @@ export interface OverheadItem {
   name: string;
   yearlyCost: number;
   isActive: boolean;
+  // When the money goes out (the yearly cost still counts in full for rates and overheads):
+  // monthly (default), quarterly or yearly from payMonth, or a budget spent through card or claims
+  schedule?: 'monthly' | 'quarterly' | 'yearly' | 'budget';
+  payMonth?: number; // 1–12: the yearly payment's month, or the first quarterly one
+  paidVia?: 'bank' | 'card' | 'claims'; // default bank (budgets: card)
 }
 
 export interface OverheadCategory {
@@ -328,6 +333,22 @@ export interface PaymentsSetup {
   salarySplits?: Record<string, PaymentSplit[]>; // team member id -> fixed parts paid by other payers; the rest goes to the member's payer
   payerOf?: Record<string, string>; // source key (salary:<memberId>, overhead:<itemId>, line:<outflowId>, commission:<name>) -> payer id (last chosen)
   rates?: Record<string, number>; // currency -> company currency per 1 unit (last used)
+  card?: { name?: string; payerId?: string }; // the company credit card (one for now)
+  excluded?: string[]; // sections or section/group not counted in the totals (still listed)
+  recurring?: RecurringPayment[]; // payments that repeat, added on the Payments page
+}
+
+/** A payment that repeats (loan repayment, tax instalment…), shown on the Payments page and in the forecast. */
+export interface RecurringPayment {
+  id: string;
+  section: string;
+  name: string;
+  amount: number; // company currency
+  every: 1 | 3; // months
+  startMonth: string; // YYYY-MM
+  endMonth?: string; // YYYY-MM, last month included
+  payerId?: string;
+  note?: string;
 }
 
 export interface PaymentLineState {

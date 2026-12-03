@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { paymentAmount } from '@/lib/utils/payments';
 import { 
   ChevronLeft, 
@@ -45,7 +45,8 @@ import {
   ProjectCost,
   Allocation,
   ForecastGroup,
-  ForecastOutflowPill
+  ForecastOutflowPill,
+  OverheadsProfile
 } from '@/lib/firebase/schema';
 import { 
   getForecastProfile, 
@@ -60,6 +61,7 @@ import {
   getCategories
 } from '@/lib/firebase/db';
 import { computeProjectFinancials } from '@/lib/utils/projectFinancials';
+import { runningCash, RunningCash } from '@/lib/payments/schedule';
 import { getAllocationRate } from '@/lib/utils/allocationCost';
 import { useAppSettings } from '@/lib/auth/AuthContext';
 import { Card } from '@/components/ui/Card';
@@ -334,6 +336,13 @@ export function FinancialForecastView() {
   // all team salaries (Team resources, monthly) + active overhead items (Overheads, yearly / 12).
   // Overheads' "non-billable time" isn't added, since full salaries are already counted.
   const [runningCosts, setRunningCosts] = useState({ salaries: 0, overheads: 0, total: 0 });
+  // Running costs month by month: overheads when they are actually paid (Overheads → payment
+  // timing), the company card's bill and repeating payments from the Payments page
+  const [overheadsData, setOverheadsData] = useState<OverheadsProfile | null>(null);
+  const [paymentsData, setPaymentsData] = useState<Pick<ForecastProfile, 'payments' | 'paymentsSetup'> | null>(null);
+  const runningFor = useCallback((m: string): RunningCash =>
+    runningCash({ month: m, currentMonth: getCurrentMonthKey(), salaries: runningCosts.salaries, overheads: overheadsData, forecast: paymentsData }),
+  [runningCosts.salaries, overheadsData, paymentsData]);
 
   // Rows and Outflows
   const [rows, setRows] = useState<ForecastRow[]>([]);
@@ -451,6 +460,8 @@ export function FinancialForecastView() {
           .filter(i => i.isActive !== false)
           .reduce((sum, i) => sum + (i.yearlyCost || 0), 0) / 12);
         setRunningCosts({ salaries, overheads: overheadItems, total: salaries + overheadItems });
+        setOverheadsData(overheadsProfile);
+        setPaymentsData(existingProfile ? { payments: existingProfile.payments, paymentsSetup: existingProfile.paymentsSetup } : null);
         if (existingProfile) {
           savedVersion.current = existingProfile.updatedAt ?? null;
           baseRef.current = pickMergeable(existingProfile);
@@ -579,7 +590,11 @@ export function FinancialForecastView() {
   };
   useEffect(() => {
     if (loading || !isAdmin) return;
-    return subscribeForecastProfile(p => { if (p) absorbRemoteRef.current(p); });
+    return subscribeForecastProfile(p => {
+      if (!p) return;
+      setPaymentsData({ payments: p.payments, paymentsSetup: p.paymentsSetup });
+      absorbRemoteRef.current(p);
+    });
   }, [loading, isAdmin]);
 
   // Warn before reloading or closing the tab while a change hasn't been saved yet
@@ -1076,7 +1091,7 @@ export function FinancialForecastView() {
         return next;
       }
       // Unlinking keeps today's figure as the every-month amount, so totals don't jump.
-      return { ...item, linkedToOverheads: false, defaultMonthlyAmount: runningCosts.total || undefined };
+      return { ...item, linkedToOverheads: false, defaultMonthlyAmount: runningFor(getCurrentMonthKey()).total || undefined };
     }));
   };
 
@@ -1197,7 +1212,7 @@ export function FinancialForecastView() {
 
       // Fixed and debt outflows, plus referral commissions on this month's collections
       let mOutflows = 0;
-      activeOutflows.forEach(item => { mOutflows += outflowAmount(item, m, runningCosts.total); });
+      activeOutflows.forEach(item => { mOutflows += outflowAmount(item, m, runningFor(m).total); });
       Object.values(dynamicReferrals).forEach(refData => { mOutflows += (refData.monthly[m] || 0); });
       // Paid / pending expenses (running costs aren't tracked)
       let outPaid = 0, outPending = 0;
@@ -1249,7 +1264,7 @@ export function FinancialForecastView() {
     }
 
     return stats;
-  }, [monthKeys, startMonthKey, openingMonthKey, activeRows, activeOutflows, dynamicReferrals, startingBankBalance, possibleConversion, invoicingConversion, runningCosts.total]);
+  }, [monthKeys, startMonthKey, openingMonthKey, activeRows, activeOutflows, dynamicReferrals, startingBankBalance, possibleConversion, invoicingConversion, runningFor]);
 
   // Left column: frozen while scrolling sideways. The notes column can be hidden (remembered per browser).
   const [showNotes, setShowNotes] = useState(true);
@@ -1432,7 +1447,7 @@ export function FinancialForecastView() {
   };
   const renderOutflowGroupBar = (key: string, group: ForecastGroup | null, items: ForecastOutflowItem[]) => {
     const off = !!group && disabledGroups.has(group.id);
-    const monthTotal = (m: string) => items.reduce((sum, it) => sum + outflowAmount(it, m, runningCosts.total), 0);
+    const monthTotal = (m: string) => items.reduce((sum, it) => sum + outflowAmount(it, m, runningFor(m).total), 0);
     return (
       <div className={`flex bg-ink-50 dark:bg-ink-950 text-xs font-semibold tabular-nums ${off ? OFF_DIM : ''}`}>
         {groupBarLabel(key, group, items.length, () => addOutflowLine(group?.id), 'Add outflow')}
@@ -1534,9 +1549,9 @@ export function FinancialForecastView() {
                     {isLinked && (
                       <div
                         className="text-[11px] text-ink-500 dark:text-ink-400 mt-0.5"
-                        title={`Internal team salaries (Team resources): ${fmt(runningCosts.salaries)} a month\nOverhead items (Overheads): ${fmt(runningCosts.overheads)} a month\nUpdates automatically when either page changes.`}
+                        title={`Internal team salaries (Team resources): ${fmt(runningCosts.salaries)} a month\nOverheads (Overheads): ${fmt(runningCosts.overheads)} a month on average, counted in the months they are paid\nPlus the company card's bill and repeating payments from the Payments page.\nHover a month for its breakdown.`}
                       >
-                        Internal team + Overheads: <span className="font-semibold text-ink-700 dark:text-ink-300">{fmt(runningCosts.total)}</span> a month
+                        Internal team + Overheads, when paid: <span className="font-semibold text-ink-700 dark:text-ink-300">{fmt(runningCosts.total)}</span> a month on average
                         <button onClick={() => handleSetLinked(item.id, false)} className="ml-2 font-semibold text-accent-700 dark:text-accent-400 hover:underline">Unlink</button>
                       </div>
                     )}
@@ -1580,7 +1595,7 @@ export function FinancialForecastView() {
                   const pills = item.monthlyPills?.[m] || [];
                   const repeating = !pills.length && item.defaultMonthlyAmount ? item.defaultMonthlyAmount : 0;
                   const adj = item.monthlyAdjustments?.[m] ?? 0;
-                  const total = outflowAmount(item, m, runningCosts.total);
+                  const total = outflowAmount(item, m, runningFor(m).total);
                   return (
                     <div
                       key={m}
@@ -1601,7 +1616,17 @@ export function FinancialForecastView() {
                       }}
                     >
                       {isLinked ? (
-                        <span className="font-semibold text-ink-700 dark:text-ink-300" title="From Team resources + Overheads">-{fmt(runningCosts.total)}</span>
+                        (() => {
+                          const rc = runningFor(m);
+                          const parts = [
+                            `Salaries: ${fmt(rc.salaries)}`,
+                            rc.bank ? `Overheads by transfer: ${fmt(rc.bank)}` : '',
+                            rc.card ? `Company card: ${fmt(rc.card)}${rc.cardActual !== undefined ? ' (statement)' : ' (estimate)'}` : '',
+                            rc.claimsBudget ? `Claims budget (estimate): ${fmt(rc.claimsBudget)}` : '',
+                            rc.recurring ? `Repeating payments: ${fmt(rc.recurring)}` : '',
+                          ].filter(Boolean).join('\n');
+                          return <span className="font-semibold text-ink-700 dark:text-ink-300" title={parts}>-{fmt(rc.total)}</span>;
+                        })()
                       ) : (
                         <div className="flex flex-1 min-w-0 items-center justify-end gap-1">
                           {/* Expenses stack in one column of equal-width chips, amounts lined up on the right */}
@@ -1685,7 +1710,7 @@ export function FinancialForecastView() {
                   );
                 })}
                 <div className="w-[360px] shrink-0 bg-ink-100/60 dark:bg-ink-900/70 tabular-nums p-2 flex items-center justify-end font-bold text-negative-600 dark:text-negative-400">
-                  {(() => { const t = sumVisible(m => outflowAmount(item, m, runningCosts.total)); return t ? `-${fmt(t)}` : <span className="text-ink-500 dark:text-ink-400 font-medium">0</span>; })()}
+                  {(() => { const t = sumVisible(m => outflowAmount(item, m, runningFor(m).total)); return t ? `-${fmt(t)}` : <span className="text-ink-500 dark:text-ink-400 font-medium">0</span>; })()}
                 </div>
               </div>
               );

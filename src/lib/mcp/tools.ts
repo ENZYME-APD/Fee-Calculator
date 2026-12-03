@@ -11,6 +11,7 @@ import { readEntries } from '@/lib/activityServer';
 import { pillShares } from '@/lib/forecast/collections';
 import { listChanges } from './changes';
 import { buildChecklist, countsInCash, monthCollections, rateFor } from '@/lib/payments/checklist';
+import { runningCash } from '@/lib/payments/schedule';
 
 // Read-only tools for the AI connection. Every query is scoped to the caller's company, and the
 // same visibility rules as the app apply: salaries, hourly rates, overheads and the cash-flow
@@ -354,7 +355,7 @@ export const TOOLS: ToolDef[] = [
       const categories = (o?.categories || []).map(c => ({
         name: c.name,
         yearly_total: round((c.items || []).filter(i => i.isActive !== false).reduce((s, i) => s + (i.yearlyCost || 0), 0)),
-        items: (c.items || []).map(i => ({ name: i.name, yearly_cost: round(i.yearlyCost || 0), active: i.isActive !== false })),
+        items: (c.items || []).map(i => ({ name: i.name, yearly_cost: round(i.yearlyCost || 0), active: i.isActive !== false, schedule: i.schedule || 'monthly', ...(i.payMonth ? { pay_month: i.payMonth } : {}), paid_via: i.paidVia || (i.schedule === 'budget' ? 'card' : 'bank') })),
       }));
       return {
         currency: ctx.company.currency || 'USD',
@@ -433,7 +434,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'get_cash_flow_forecast',
     title: 'Cash-flow forecast',
-    description: 'Admins only. Month-by-month cash flow from the Financial forecast page. Inflows: invoiced (the invoicing schedule, not cash), possible (likely work, weighted by the conversion %), collections (cash in; payments_received are collections marked paid, payments_expected the rest). In the opening month only expected collections add to the opening bank cash, which already holds what was received; likewise only pending expenses come off it (payments_made are expenses and commissions marked paid, payments_pending the rest; the running-costs line is not tracked). Possible / collections entries copied from an invoice carry its invoice_entry_id. Outflows: the fixed operational burn, other expense lines and referral commissions. Returns expected and optimistic inflow, net cash movement and closing bank cash per month. Optionally includes the amount of every line, with the entry ids the forecast-editing tools use.',
+    description: 'Admins only. Month-by-month cash flow from the Financial forecast page. Inflows: invoiced (the invoicing schedule, not cash), possible (likely work, weighted by the conversion %), collections (cash in; payments_received are collections marked paid, payments_expected the rest). In the opening month only expected collections add to the opening bank cash, which already holds what was received; likewise only pending expenses come off it (payments_made are expenses and commissions marked paid, payments_pending the rest; the running-costs line is not tracked). Possible / collections entries copied from an invoice carry its invoice_entry_id. Outflows: the fixed operational burn (salaries plus overheads in the months they are paid, the company card bill and repeating payments from the Payments page), other expense lines and referral commissions. Returns expected and optimistic inflow, net cash movement and closing bank cash per month. Optionally includes the amount of every line, with the entry ids the forecast-editing tools use.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -452,6 +453,8 @@ export const TOOLS: ToolDef[] = [
       const count = int(args, 'months', 12, 1, 36);
       const includeLines = bool(args, 'include_lines', false);
       const rc = await runningCosts(data);
+      const overheadsDoc = await data.overheads();
+      const running = (m: string) => runningCash({ month: m, currentMonth: currentMonth(), salaries: rc.salaries, overheads: overheadsDoc, forecast: profile }).total;
       const weight = (profile.possibleConversionPercent ?? 50) / 100;
       const opening = profile.openingMonthKey || profile.startMonthKey || currentMonth();
       const rows = profile.rows || [];
@@ -470,14 +473,14 @@ export const TOOLS: ToolDef[] = [
       const totals = (m: string) => {
         const collections = sumStage(m, 'collections');
         const possible = sumStage(m, 'possible');
-        const lines = outflows.reduce((s, o) => s + outflowAmount(o, m, rc.total), 0);
+        const lines = outflows.reduce((s, o) => s + outflowAmount(o, m, running(m)), 0);
         const ref = Object.values(referrals(m)).reduce((s, v) => s + v, 0);
         const received = rows.reduce((s, r) => s + (r.cells?.[m]?.collections || []).filter(p => p.paid).reduce((t, p) => t + (p.amount || 0), 0), 0);
         // Expenses and commissions paid out (the running-costs line isn't tracked)
         let paidOut = 0;
         outflows.forEach(o => { if (o.type !== 'burn' && !isLinkedLine(o)) (o.monthlyPills?.[m] || []).forEach(p => { if (p.paid) paidOut += p.amount || 0; }); });
         rows.forEach(r => (r.cells?.[m]?.collections || []).forEach(p => pillShares(p).forEach(sh => { if (p.commissionPaid?.includes(sh.name)) paidOut += Math.round(p.amount * (sh.percent / 100)); })));
-        const pendingOut = outflows.filter(o => o.type !== 'burn' && !isLinkedLine(o)).reduce((s, o) => s + outflowAmount(o, m, rc.total), 0) + ref - paidOut;
+        const pendingOut = outflows.filter(o => o.type !== 'burn' && !isLinkedLine(o)).reduce((s, o) => s + outflowAmount(o, m, running(m)), 0) + ref - paidOut;
         // The opening balance already holds this month's paid collections and paid expenses
         const cashIn = m === opening ? collections - received : collections;
         const cashOut = m === opening ? lines + ref - paidOut : lines + ref;
@@ -531,7 +534,7 @@ export const TOOLS: ToolDef[] = [
             .filter(l => l.invoiced || l.possible || l.collections);
           row.outflow_lines = [
             ...outflows.map(o => ({
-              line: o.name, line_id: o.id, group: o.groupId ? groupName.get(o.groupId) || null : null, amount: round(outflowAmount(o, m, rc.total)),
+              line: o.name, line_id: o.id, group: o.groupId ? groupName.get(o.groupId) || null : null, amount: round(outflowAmount(o, m, running(m))),
               ...(isLinkedLine(o) ? { linked_to_team_and_overheads: true } : {}),
               ...(o.monthlyAdjustments?.[m] ? { adjustment: o.monthlyAdjustments[m] } : {}),
               ...(o.monthlyPills?.[m]?.length ? { expenses: o.monthlyPills[m].map(p => ({ expense_id: p.id, amount: p.amount, description: p.description || null, paid: !!p.paid })) } : {}),
@@ -550,7 +553,7 @@ export const TOOLS: ToolDef[] = [
         opening_bank_cash: profile.startingBankBalance || 0,
         opening_month: opening,
         possible_weight_percent: Math.round(weight * 100),
-        fixed_operational_burn_per_month: rc.total,
+        fixed_operational_burn_per_month: rc.total, // on average; each month counts overheads when they are paid, the card bill and repeating payments
         notes: 'Closing bank cash moves only with collections minus outflows. Invoiced is the invoicing schedule and is not counted as cash. Expected inflow = collections + possible × weight.',
         months,
       };

@@ -2,7 +2,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
-  ChevronLeft, ChevronRight, ChevronDown, CheckCircle2, Circle, Plus, Trash2, ArrowRightCircle, Wallet, Settings2, RefreshCw, Lock, X, Split, Landmark,
+  ChevronLeft, ChevronRight, ChevronDown, CheckCircle2, Circle, Plus, Trash2, ArrowRightCircle, Wallet, Settings2, RefreshCw, Lock, X, Split, Landmark, Eye, EyeOff,
 } from 'lucide-react';
 import { useAuth, useAppSettings } from '@/lib/auth/AuthContext';
 import {
@@ -10,7 +10,7 @@ import {
   subscribeForecastProfile, subscribeRemoteChanges, updateForecastLines,
 } from '@/lib/firebase/db';
 import {
-  ForecastProfile, OverheadsProfile, PaymentLineState, PaymentMonth, PaymentSplit, PaymentsSetup, TeamCategory, TeamMember,
+  ForecastProfile, OverheadsProfile, PaymentLineState, PaymentMonth, PaymentSplit, PaymentsSetup, RecurringPayment, TeamCategory, TeamMember,
 } from '@/lib/firebase/schema';
 import {
   FIXED, OTHER, PaymentLine, SALARIES, buildChecklist, countsInCash, monthCollections, monthLabel, nextMonth, rateFor, splitsFor,
@@ -81,7 +81,16 @@ export function PaymentsView() {
   const payers = setup.payers || [];
   const pm: PaymentMonth = forecast?.payments?.[month] || {};
   const sections = useMemo(() => buildChecklist({ month, members, categories, overheads, forecast }), [month, members, categories, overheads, forecast]);
-  const lines = sections.flatMap(s => s.lines);
+  // Groups switched off still show, but aren't counted in the totals or account balances
+  const excluded = new Set(setup.excluded || []);
+  const isCounted = (l: PaymentLine) => !excluded.has(l.section) && !excluded.has(`${l.section}/${l.group || ''}`);
+  const allLines = sections.flatMap(s => s.lines);
+  const lines = allLines.filter(isCounted);
+  const toggleExcluded = (key: string) => {
+    const next = new Set(excluded);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    writeSetup({ ...setup, excluded: [...next] });
+  };
 
   // ---------- writes (shown at once, then saved) ----------
   const fail = (e: unknown) => { console.error(e); setError('Could not save. Check your connection and try again.'); };
@@ -185,13 +194,20 @@ export function PaymentsView() {
     if (!Number.isFinite(value) || value < 0) return;
     if (l.kind === 'manual') {
       writeMonth(month, p => ({ ...p, manual: (p.manual || []).map(i => (i.id === l.manualId ? { ...i, amount: value } : i)) }));
+    } else if (l.kind === 'card') {
+      setStates({ [l.key]: { amount: value } }); // the statement, even when it equals the estimate
     } else {
       setStates({ [l.key]: { amount: value === l.calculated ? undefined : value } });
     }
   };
 
+  const setRecurring = (id: string, change: (r: RecurringPayment) => RecurringPayment | null) =>
+    writeSetup({ ...setup, recurring: (setup.recurring || []).map(r => (r.id === id ? change(r) : r)).filter(Boolean) as RecurringPayment[] });
+
   const setPayer = (l: PaymentLine, payerId: string) => {
-    if (l.kind === 'manual') {
+    if (l.kind === 'recurring' && !l.paid) {
+      setRecurring(l.recurringId!, r => ({ ...r, payerId }));
+    } else if (l.kind === 'manual') {
       writeMonth(month, p => ({ ...p, manual: (p.manual || []).map(i => (i.id === l.manualId ? { ...i, payerId } : i)) }));
     } else if (l.paid) {
       setStates({ [l.key]: { payerId } });
@@ -267,6 +283,13 @@ export function PaymentsView() {
   };
 
   const deleteManual = (l: PaymentLine) => {
+    if (l.kind === 'recurring') {
+      const r = (setup.recurring || []).find(x => x.id === l.recurringId);
+      if (!r) return;
+      if (!confirm(`Stop "${r.name}" from ${monthLabel(month)} on? Earlier months keep it.`)) return;
+      setRecurring(r.id, x => (x.startMonth >= month ? null : { ...x, endMonth: nextMonth(month, -1) }));
+      return;
+    }
     writeMonth(month, p => {
       const states = { ...(p.states || {}) };
       delete states[l.key];
@@ -491,7 +514,11 @@ export function PaymentsView() {
             payers={payers}
             defaultPayerId={setup.defaultPayerId}
             onCancel={() => setAdding(false)}
-            onAdd={item => { writeMonth(month, p => ({ ...p, manual: [...(p.manual || []), { id: newId('pay'), ...item }] })); setAdding(false); }}
+            onAdd={(item, repeat) => {
+              if (repeat) writeSetup({ ...setup, recurring: [...(setup.recurring || []), { id: newId('rec'), ...item, every: repeat.every, startMonth: month, ...(repeat.until ? { endMonth: repeat.until } : {}) }] });
+              else writeMonth(month, p => ({ ...p, manual: [...(p.manual || []), { id: newId('pay'), ...item }] }));
+              setAdding(false);
+            }}
           />
         )}
 
@@ -501,8 +528,21 @@ export function PaymentsView() {
 
         {sections.map(section => {
           const paid = section.lines.filter(l => l.paid).length;
-          const pending = sum(section.lines, l => l.remaining);
+          const sectionOff = excluded.has(section.title);
+          const pending = sum(section.lines.filter(isCounted), l => l.remaining);
           const open = !collapsed.has(section.title);
+          const eye = (key: string, off: boolean) => (
+            <span
+              role="button"
+              tabIndex={0}
+              onClick={e => { e.stopPropagation(); toggleExcluded(key); }}
+              onKeyDown={e => { if (e.key === 'Enter') { e.stopPropagation(); toggleExcluded(key); } }}
+              title={off ? 'Not counted in the totals · click to count it' : 'Counted in the totals · click to leave it out'}
+              className={`inline-flex items-center gap-1 text-[11px] font-medium rounded px-1 ${off ? 'text-ink-400' : 'text-ink-500 dark:text-ink-400 hover:text-ink-800 dark:hover:text-ink-200'}`}
+            >
+              {off ? <EyeOff size={13} /> : <Eye size={13} />}{off ? 'Not counted' : ''}
+            </span>
+          );
           const groups = [...new Set(section.lines.map(l => l.group || ''))];
           const grouped = groups.length > 1 || !!groups[0];
           const row = (l: PaymentLine) => (
@@ -533,17 +573,19 @@ export function PaymentsView() {
                   <ChevronDown size={15} className={`text-ink-500 transition-transform ${open ? '' : '-rotate-90'}`} />
                   {section.title}
                 </h3>
-                <p className="text-xs text-ink-500 dark:text-ink-400">
-                  {paid}/{section.lines.length} paid{pending > 0 && <> · <span className="font-semibold text-negative-600 dark:text-negative-400">{money(pending)} to pay</span></>}
+                <p className="text-xs text-ink-500 dark:text-ink-400 flex items-center gap-2">
+                  <span>{paid}/{section.lines.length} paid{!sectionOff && pending > 0 && <> · <span className="font-semibold text-negative-600 dark:text-negative-400">{money(pending)} to pay</span></>}</span>
+                  {eye(section.title, sectionOff)}
                 </p>
               </button>
               {open && (
-                <div className="divide-y divide-ink-100 dark:divide-ink-800">
+                <div className={`divide-y divide-ink-100 dark:divide-ink-800 ${sectionOff ? 'opacity-50' : ''}`}>
                   {!grouped ? section.lines.map(row) : groups.map(g => {
                     const list = section.lines.filter(l => (l.group || '') === g);
                     const key = `${section.title}/${g}`;
                     const gOpen = !collapsed.has(key);
-                    const gPending = sum(list, l => l.remaining);
+                    const gOff = sectionOff || excluded.has(key);
+                    const gPending = sum(list.filter(isCounted), l => l.remaining);
                     return (
                       <div key={key}>
                         <button
@@ -555,11 +597,12 @@ export function PaymentsView() {
                             <ChevronDown size={13} className={`text-ink-500 transition-transform ${gOpen ? '' : '-rotate-90'}`} />
                             {g || 'Other'}
                           </span>
-                          <span className="text-[11px] text-ink-500 dark:text-ink-400">
-                            {list.filter(l => l.paid).length}/{list.length} paid{gPending > 0 && <> · <span className="font-semibold text-negative-600 dark:text-negative-400">{money(gPending)}</span></>}
+                          <span className="text-[11px] text-ink-500 dark:text-ink-400 flex items-center gap-2">
+                            <span>{list.filter(l => l.paid).length}/{list.length} paid{!gOff && gPending > 0 && <> · <span className="font-semibold text-negative-600 dark:text-negative-400">{money(gPending)}</span></>}</span>
+                            {!sectionOff && eye(key, gOff)}
                           </span>
                         </button>
-                        {gOpen && <div className="divide-y divide-ink-100 dark:divide-ink-800">{list.map(row)}</div>}
+                        {gOpen && <div className={`divide-y divide-ink-100 dark:divide-ink-800 ${gOff ? 'opacity-50' : ''}`}>{list.map(row)}</div>}
                       </div>
                     );
                   })}
@@ -570,7 +613,7 @@ export function PaymentsView() {
         })}
 
         <p className="text-xs text-ink-500 dark:text-ink-400 pb-6">
-          Salaries come from Team resources, fixed costs from Overheads (a twelfth of each yearly cost), the rest from the outflows and commissions of the <Link href="/forecast" className="font-semibold text-accent-700 dark:text-accent-400 hover:underline">Financial forecast</Link>. Ticking a forecast expense or commission here marks it paid there too. Change a salary or fixed cost for this month by clicking its amount.
+          Salaries come from Team resources, fixed costs from Overheads in the months they are paid (set each item's payment in Overheads; card items make up the card bill, claims budgets are left to the claims), the rest from the outflows and commissions of the <Link href="/forecast" className="font-semibold text-accent-700 dark:text-accent-400 hover:underline">Financial forecast</Link>. Ticking a forecast expense or commission here marks it paid there too. Change a salary or fixed cost for this month by clicking its amount.
         </p>
       </div>
 
@@ -615,7 +658,8 @@ function PaymentRow({ line: l, payers, money, onToggle, onPartial, onAmount, onP
 }) {
   const [editingAmount, setEditingAmount] = useState(false);
   const fromForecast = l.kind === 'expense' || l.kind === 'repeating' || l.kind === 'commission';
-  const canEditAmount = l.kind === 'salary' || l.kind === 'overhead' || l.kind === 'manual';
+  const canEditAmount = l.kind === 'salary' || l.kind === 'overhead' || l.kind === 'manual' || l.kind === 'card' || l.kind === 'recurring';
+  const [showBreakdown, setShowBreakdown] = useState(false);
   const moved = !!l.movedTo;
   return (
     <div className={`grid grid-cols-[28px_minmax(0,1fr)_150px_120px_120px_84px] items-center gap-3 px-4 py-2.5 group ${l.paid || moved ? 'bg-ink-50/40 dark:bg-ink-950/20' : ''}`}>
@@ -631,8 +675,18 @@ function PaymentRow({ line: l, payers, money, onToggle, onPartial, onAmount, onP
 
       <div className="min-w-0">
         <p className={`text-sm font-semibold truncate ${l.paid || moved ? 'text-ink-500 dark:text-ink-400' : 'text-ink-800 dark:text-ink-100'}`}>{l.name}</p>
+        {l.breakdown && l.breakdown.length > 0 && (
+          <button onClick={() => setShowBreakdown(v => !v)} className="text-[11px] font-semibold text-accent-700 dark:text-accent-400 hover:underline">
+            {showBreakdown ? 'Hide items' : `Show ${l.breakdown.length} item${l.breakdown.length === 1 ? '' : 's'}`}
+          </button>
+        )}
+        {showBreakdown && l.breakdown && (
+          <ul className="mt-1 mb-1 text-[11px] text-ink-500 dark:text-ink-400 space-y-0.5">
+            {l.breakdown.map((b, i) => <li key={i} className="flex justify-between gap-3 max-w-xs"><span className="truncate">{b.name}</span><span className="tabular-nums">{money(b.amount)}</span></li>)}
+          </ul>
+        )}
         <p className="text-xs text-ink-500 dark:text-ink-400 truncate">
-          {[l.detail, l.carriedFrom && !l.detail?.includes('moved from') ? `moved from ${monthLabel(l.carriedFrom)}` : null, fromForecast ? 'Forecast' : null, l.paid && l.state.paidOn ? `paid ${new Date(l.state.paidOn).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : null].filter(Boolean).join(' · ')}
+          {[l.kind === 'card' ? (l.state.amount !== undefined ? `Statement entered · estimate ${money(l.calculated)}` : 'Estimate: click the amount to enter the statement') : l.detail, l.carriedFrom && !l.detail?.includes('moved from') ? `moved from ${monthLabel(l.carriedFrom)}` : null, fromForecast ? 'Forecast' : null, l.paid && l.state.paidOn ? `paid ${new Date(l.state.paidOn).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : null].filter(Boolean).join(' · ')}
         </p>
       </div>
 
@@ -666,7 +720,7 @@ function PaymentRow({ line: l, payers, money, onToggle, onPartial, onAmount, onP
             className={`text-sm font-bold tabular-nums ${l.paid || moved ? 'text-ink-500 dark:text-ink-400' : 'text-ink-900 dark:text-ink-100'} ${canEditAmount ? 'hover:underline decoration-dotted underline-offset-2' : 'cursor-default'}`}
             title={canEditAmount ? (l.amount !== l.calculated ? `Changed for this month (calculated ${money(l.calculated)}). Click to edit.` : 'Click to change for this month') : 'Change it in the Financial forecast'}
           >
-            {money(l.amount)}{l.amount !== l.calculated && l.kind !== 'manual' ? '*' : ''}
+            {money(l.amount)}{l.amount !== l.calculated && l.kind !== 'manual' && l.kind !== 'card' ? '*' : ''}
           </button>
         )}
       </div>
@@ -703,8 +757,8 @@ function PaymentRow({ line: l, payers, money, onToggle, onPartial, onAmount, onP
             <ArrowRightCircle size={15} />
           </button>
         )}
-        {l.kind === 'manual' && (
-          <button onClick={onDelete} title="Delete" aria-label="Delete" className="p-1 rounded-md text-ink-400 hover:text-negative-600 hover:bg-ink-100 dark:hover:bg-ink-800 opacity-0 group-hover:opacity-100 focus-visible:opacity-100">
+        {(l.kind === 'manual' || l.kind === 'recurring') && (
+          <button onClick={onDelete} title={l.kind === 'recurring' ? 'Stop repeating from this month' : 'Delete'} aria-label="Delete" className="p-1 rounded-md text-ink-400 hover:text-negative-600 hover:bg-ink-100 dark:hover:bg-ink-800 opacity-0 group-hover:opacity-100 focus-visible:opacity-100">
             <Trash2 size={14} />
           </button>
         )}
@@ -717,9 +771,11 @@ function AddPaymentForm({ sections, payers, defaultPayerId, onAdd, onCancel }: {
   sections: string[];
   payers: PaymentsSetup['payers'];
   defaultPayerId?: string;
-  onAdd: (item: { section: string; name: string; amount: number; payerId?: string; note?: string }) => void;
+  onAdd: (item: { section: string; name: string; amount: number; payerId?: string; note?: string }, repeat: { every: 1 | 3; until?: string } | null) => void;
   onCancel: () => void;
 }) {
+  const [repeat, setRepeat] = useState<'no' | '1' | '3'>('no');
+  const [until, setUntil] = useState('');
   const [section, setSection] = useState(OTHER);
   const [name, setName] = useState('');
   const [amount, setAmount] = useState('');
@@ -728,8 +784,8 @@ function AddPaymentForm({ sections, payers, defaultPayerId, onAdd, onCancel }: {
   const value = parseAmount(amount);
   return (
     <form
-      onSubmit={e => { e.preventDefault(); if (!name.trim() || !(value > 0)) return; onAdd({ section, name: name.trim(), amount: value, payerId: payerId || undefined, note: note.trim() || undefined }); }}
-      className="grid grid-cols-1 md:grid-cols-[150px_minmax(0,1fr)_minmax(0,1fr)_150px_120px_auto] gap-2 items-end p-4 rounded-2xl bg-white dark:bg-ink-900 border border-accent-200 dark:border-accent-900"
+      onSubmit={e => { e.preventDefault(); if (!name.trim() || !(value > 0)) return; onAdd({ section, name: name.trim(), amount: value, payerId: payerId || undefined, note: note.trim() || undefined }, repeat === 'no' ? null : { every: repeat === '3' ? 3 : 1, until: until || undefined }); }}
+      className="grid grid-cols-1 md:grid-cols-[150px_minmax(0,1fr)_minmax(0,1fr)_150px_120px] gap-2 items-end p-4 rounded-2xl bg-white dark:bg-ink-900 border border-accent-200 dark:border-accent-900"
     >
       <label className="text-xs font-medium text-ink-500 dark:text-ink-400">Section
         <select value={section} onChange={e => setSection(e.target.value)} className={`${fieldClass} mt-1 w-full py-1.5 text-sm`}>
@@ -751,7 +807,20 @@ function AddPaymentForm({ sections, payers, defaultPayerId, onAdd, onCancel }: {
       <label className="text-xs font-medium text-ink-500 dark:text-ink-400">Amount
         <input value={amount} onChange={e => setAmount(e.target.value)} inputMode="decimal" placeholder="0" className={`${fieldClass} mt-1 w-full py-1.5 text-sm text-right`} />
       </label>
-      <div className="flex gap-2">
+      <label className="text-xs font-medium text-ink-500 dark:text-ink-400">Repeat
+        <select value={repeat} onChange={e => setRepeat(e.target.value as 'no' | '1' | '3')} className={`${fieldClass} mt-1 w-full py-1.5 text-sm`}>
+          <option value="no">Only this month</option>
+          <option value="1">Every month</option>
+          <option value="3">Every 3 months</option>
+        </select>
+      </label>
+      {repeat !== 'no' ? (
+        <label className="text-xs font-medium text-ink-500 dark:text-ink-400">Until (optional)
+          <input type="month" value={until} onChange={e => setUntil(e.target.value)} className={`${fieldClass} mt-1 w-full py-1.5 text-sm`} />
+        </label>
+      ) : <span className="hidden md:block" />}
+      <p className="md:col-span-2 text-[11px] text-ink-500 dark:text-ink-400 self-center">{repeat !== 'no' ? 'Repeating payments also count in the forecast’s running costs.' : ''}</p>
+      <div className="flex gap-2 justify-end">
         <SecondaryButton type="button" onClick={onCancel}>Cancel</SecondaryButton>
         <PrimaryButton type="submit" disabled={!name.trim() || !(value > 0)}><Wallet size={14} className="inline mr-1" />Add</PrimaryButton>
       </div>
