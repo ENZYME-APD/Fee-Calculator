@@ -13,7 +13,7 @@ import {
   ForecastProfile, OverheadsProfile, PaymentLineState, PaymentMonth, PaymentSplit, PaymentsSetup, RecurringPayment, TeamCategory, TeamMember,
 } from '@/lib/firebase/schema';
 import {
-  FIXED, OTHER, PaymentLine, SALARIES, buildChecklist, countsInCash, monthCollections, monthLabel, nextMonth, rateFor, splitsFor,
+  FIXED, OTHER, PaymentLine, SALARIES, buildChecklist, paymentsLineFor, countsInCash, monthCollections, monthLabel, nextMonth, rateFor, splitsFor,
 } from '@/lib/payments/checklist';
 import { PrimaryButton, SecondaryButton, fieldClass } from '@/components/ui/Button';
 import { PayersModal } from './PayersModal';
@@ -112,13 +112,24 @@ export function PaymentsView() {
     setForecast(f => (f ? { ...f, paymentsSetup: next } : f));
     return savePaymentsSetup(next).catch(fail);
   };
-  const writeForecast = (change: (p: Pick<ForecastProfile, 'rows' | 'outflows'>) => Pick<ForecastProfile, 'rows' | 'outflows'>) => {
-    setForecast(f => (f ? { ...f, ...change({ rows: f.rows || [], outflows: f.outflows || [] }) } : f));
+  type Lines = Pick<ForecastProfile, 'rows' | 'outflows' | 'groups'>;
+  const writeForecast = (change: (p: Lines) => Lines) => {
+    setForecast(f => (f ? { ...f, ...change({ rows: f.rows || [], outflows: f.outflows || [], groups: f.groups || [] }) } : f));
     return updateForecastLines(change).catch(fail);
   };
 
   // Forecast edits, as pure functions so several can run in one save
-  type Lines = Pick<ForecastProfile, 'rows' | 'outflows'>;
+  // The forecast line that holds payments added here for a section (created when needed)
+  const ensurePaymentsLine = (section: string, groupId?: string) => (p: Lines): Lines => {
+    const def = paymentsLineFor(section, groupId);
+    if (p.outflows.some(o => o.id === def.id)) return p;
+    return { ...p, outflows: [...p.outflows, { id: def.id, name: def.name, type: 'custom', monthlyAmounts: {}, monthlyPills: {}, paymentsSection: section, ...(groupId ? { groupId } : {}) }] };
+  };
+  const groupIdOf = (section: string) => (forecast?.groups || []).find(g => g.name === section)?.id;
+  const setPillAmount = (outflowId: string, m: string, pillId: string, amount: number) => (p: Lines): Lines => ({
+    ...p,
+    outflows: p.outflows.map(o => (o.id !== outflowId ? o : { ...o, monthlyPills: { ...(o.monthlyPills || {}), [m]: (o.monthlyPills?.[m] || []).map(x => (x.id === pillId ? { ...x, amount } : x)) } })),
+  });
   const setPillPaid = (outflowId: string, m: string, pillId: string, paid: boolean, amount?: number) => (p: Lines): Lines => ({
     ...p,
     outflows: p.outflows.map(o => (o.id !== outflowId ? o : {
@@ -194,6 +205,8 @@ export function PaymentsView() {
     if (!Number.isFinite(value) || value < 0) return;
     if (l.kind === 'manual') {
       writeMonth(month, p => ({ ...p, manual: (p.manual || []).map(i => (i.id === l.manualId ? { ...i, amount: value } : i)) }));
+    } else if (l.kind === 'expense') {
+      writeForecast(setPillAmount(l.outflowId!, month, l.pillId!, value));
     } else if (l.kind === 'card') {
       setStates({ [l.key]: { amount: value } }); // the statement, even when it equals the estimate
     } else {
@@ -253,36 +266,71 @@ export function PaymentsView() {
     setFetchingRates(false);
   };
 
-  // What's left unpaid goes to next month: forecast expenses move there (the paid part stays,
-  // marked paid); everything else is added to next month by hand, marked as moved.
+  // What's left unpaid goes to next month as a forecast expense: forecast expenses move there (the
+  // paid part stays, marked paid); anything else becomes an expense of next month, marked as moved.
   const moveToNext = (list: PaymentLine[]) => {
     const to = nextMonth(month);
     const forecastEdits: ((p: Lines) => Lines)[] = [];
     const statePatches: Record<string, Partial<PaymentLineState>> = {};
-    const carried: NonNullable<PaymentMonth['manual']> = [];
+    const nextPayers: Record<string, string> = {};
     list.filter(l => l.remaining > 0).forEach(l => {
+      const desc = l.addedHere ? l.name : l.detail;
       if (l.kind === 'expense') {
         forecastEdits.push(l.paidAmount > 0
-          ? chain(setPillPaid(l.outflowId!, month, l.pillId!, true, l.paidAmount), addPill(l.outflowId!, to, { id: newId('opill'), amount: l.remaining, description: l.detail }))
-          : chain(removePill(l.outflowId!, month, l.pillId!), addPill(l.outflowId!, to, { id: l.pillId!, amount: l.amount, description: l.detail })));
+          ? chain(setPillPaid(l.outflowId!, month, l.pillId!, true, l.paidAmount), addPill(l.outflowId!, to, { id: newId('opill'), amount: l.remaining, description: desc }))
+          : chain(removePill(l.outflowId!, month, l.pillId!), addPill(l.outflowId!, to, { id: l.pillId!, amount: l.amount, description: desc })));
         if (l.paidAmount > 0) statePatches[l.key] = { paidAmount: undefined, paidOn: Date.now(), payerId: l.payerId };
         return;
       }
-      carried.push({ id: newId('pay'), section: l.section, name: l.name, amount: l.remaining, payerId: l.payerId, note: [l.detail, `moved from ${monthLabel(month)}`].filter(Boolean).join(' · '), carriedFrom: month });
-      statePatches[l.key] = { movedTo: to };
+      const section = l.section;
+      const gid = groupIdOf(section);
+      const line = paymentsLineFor(section, gid);
+      const id = newId('opill');
+      forecastEdits.push(chain(ensurePaymentsLine(section, gid), addPill(line.id, to, { id, amount: l.remaining, description: `${l.name}${l.detail && l.kind !== 'card' ? ` · ${l.detail}` : ''} · moved from ${monthLabel(month)}` })));
+      if (l.payerId) nextPayers[`pill:${id}`] = l.payerId;
+      statePatches[l.key] = { movedTo: to, movedRef: `${line.id}:${id}` };
     });
     if (forecastEdits.length) writeForecast(chain(...forecastEdits));
     if (Object.keys(statePatches).length) setStates(statePatches);
-    if (carried.length) writeMonth(to, p => ({ ...p, manual: [...(p.manual || []), ...carried] }));
+    if (Object.keys(nextPayers).length) writeMonth(to, p => ({ ...p, payerOf: { ...(p.payerOf || {}), ...nextPayers } }));
   };
 
   const undoMove = (l: PaymentLine) => {
-    const to = l.movedTo!;
-    writeMonth(to, p => ({ ...p, manual: (p.manual || []).filter(i => !(i.carriedFrom === month && i.name === l.name && Math.abs(i.amount - (l.amount - l.paidAmount)) < 0.01)) }));
-    setStates({ [l.key]: { movedTo: undefined } });
+    const ref = l.state.movedRef;
+    if (ref) {
+      const [outflowId, pillId] = ref.split(':');
+      writeForecast(removePill(outflowId, l.movedTo!, pillId));
+    } else {
+      // Moved before payments became forecast expenses
+      writeMonth(l.movedTo!, p => ({ ...p, manual: (p.manual || []).filter(i => !(i.carriedFrom === month && i.name === l.name && Math.abs(i.amount - (l.amount - l.paidAmount)) < 0.01)) }));
+    }
+    setStates({ [l.key]: { movedTo: undefined, movedRef: undefined } });
+  };
+
+  // A payment added here: a forecast expense of this month (a new group is created in the forecast too)
+  const addPayment = (item: { section: string; name: string; amount: number; payerId?: string; note?: string; newGroup?: boolean }) => {
+    const id = newId('opill');
+    let gid = item.newGroup ? undefined : groupIdOf(item.section);
+    const edits: ((p: Lines) => Lines)[] = [];
+    if (item.newGroup) {
+      gid = newId('grp');
+      const colors = ['accent', 'info', 'positive', 'warning', 'clay', 'sky', 'navy', 'cyan', 'forest', 'olive', 'brown', 'rose', 'sand'] as const;
+      const color = colors[(forecast?.groups || []).length % colors.length];
+      const newGid = gid;
+      edits.push(p => ({ ...p, groups: [...(p.groups || []), { id: newGid, name: item.section, color }] }));
+    }
+    const line = paymentsLineFor(item.section, gid);
+    edits.push(ensurePaymentsLine(item.section, gid), addPill(line.id, month, { id, amount: item.amount, description: [item.name, item.note].filter(Boolean).join(' · ') }));
+    writeForecast(chain(...edits));
+    if (item.payerId) writeMonth(month, p => ({ ...p, payerOf: { ...(p.payerOf || {}), [`pill:${id}`]: item.payerId! } }));
   };
 
   const deleteManual = (l: PaymentLine) => {
+    if (l.kind === 'expense' && l.addedHere) {
+      if (!confirm(`Delete "${l.name}"? It is removed from the forecast too.`)) return;
+      writeForecast(removePill(l.outflowId!, month, l.pillId!));
+      return;
+    }
     if (l.kind === 'recurring') {
       const r = (setup.recurring || []).find(x => x.id === l.recurringId);
       if (!r) return;
@@ -326,6 +374,15 @@ export function PaymentsView() {
   const cashNow = bankCash !== undefined ? r2(bankCash + collections.received - paidCash) : undefined;
   const cashEnd = cashNow !== undefined ? r2(cashNow + collections.expected - pendingCash) : undefined;
   const unpaidCount = lines.filter(l => l.remaining > 0).length;
+  // Still to pay to partners vs the rest of the team (partner teams set in Accounts)
+  const partnerIds = new Set(setup.partnerTeams ?? categories.filter(c => /partner/i.test(c.name)).map(c => c.id!));
+  const partnerTeamNames = new Set(categories.filter(c => partnerIds.has(c.id!)).map(c => c.name));
+  const partnerPeople = members.filter(m => m.category && partnerIds.has(m.category)).map(m => m.name.toLowerCase());
+  const isPartnerLine = (l: PaymentLine) => (l.kind === 'salary' ? partnerTeamNames.has(l.group || '') : partnerPeople.some(n => l.name.toLowerCase().startsWith(n)));
+  const salaryLines = lines.filter(l => l.section === SALARIES);
+  const pendingPartners = sum(salaryLines.filter(isPartnerLine), l => l.remaining);
+  const pendingTeam = sum(salaryLines.filter(l => !isPartnerLine(l)), l => l.remaining);
+  const pendingOther = r2(pendingAll - pendingPartners - pendingTeam);
 
   // ---------- render ----------
   if (authLoading || (enabled && isAdmin && loading)) {
@@ -423,7 +480,12 @@ export function PaymentsView() {
           <div className="p-4 rounded-2xl bg-white dark:bg-ink-900 border border-ink-200 dark:border-ink-800">
             <p className="text-xs font-medium text-ink-500 dark:text-ink-400">Still to pay</p>
             <p className="text-xl font-bold text-negative-600 dark:text-negative-400 tabular-nums mt-1">{money(pendingAll)}</p>
-            <p className="text-[11px] text-ink-500 dark:text-ink-400 mt-1">{unpaidCount} payment{unpaidCount === 1 ? '' : 's'} · {money(paidAll)} paid of {money(r2(paidAll + pendingAll))}</p>
+            <div className="mt-1.5 space-y-0.5 text-[11px] text-ink-500 dark:text-ink-400 tabular-nums">
+              <p className="flex justify-between gap-2"><span>Team salaries</span><span className="font-semibold text-ink-700 dark:text-ink-300">{money(pendingTeam)}</span></p>
+              <p className="flex justify-between gap-2"><span>Partners</span><span className="font-semibold text-ink-700 dark:text-ink-300">{money(pendingPartners)}</span></p>
+              <p className="flex justify-between gap-2"><span>Everything else</span><span className="font-semibold text-ink-700 dark:text-ink-300">{money(pendingOther)}</span></p>
+              <p>{unpaidCount} payment{unpaidCount === 1 ? '' : 's'} · {money(paidAll)} paid of {money(r2(paidAll + pendingAll))}</p>
+            </div>
           </div>
           <div className={`p-4 rounded-2xl border ${cashEnd !== undefined && cashEnd < 0 ? 'bg-negative-50 dark:bg-negative-950/30 border-negative-200 dark:border-negative-900' : 'bg-white dark:bg-ink-900 border-ink-200 dark:border-ink-800'}`}>
             <p className="text-xs font-medium text-ink-500 dark:text-ink-400">Cash at the end of the month</p>
@@ -523,9 +585,13 @@ export function PaymentsView() {
             payers={payers}
             defaultPayerId={setup.defaultPayerId}
             onCancel={() => setAdding(false)}
+            groups={(forecast?.groups || []).map(g => g.name)}
             onAdd={(item, repeat) => {
-              if (repeat) writeSetup({ ...setup, recurring: [...(setup.recurring || []), { id: newId('rec'), ...item, every: repeat.every, startMonth: month, ...(repeat.until ? { endMonth: repeat.until } : {}) }] });
-              else writeMonth(month, p => ({ ...p, manual: [...(p.manual || []), { id: newId('pay'), ...item }] }));
+              if (repeat) {
+                const { newGroup, ...rest } = item;
+                if (newGroup) writeForecast(p => ({ ...p, groups: [...(p.groups || []), { id: newId('grp'), name: item.section, color: 'accent' }] }));
+                writeSetup({ ...setup, recurring: [...(setup.recurring || []), { id: newId('rec'), ...rest, every: repeat.every, startMonth: month, ...(repeat.until ? { endMonth: repeat.until } : {}) }] });
+              } else addPayment(item);
               setAdding(false);
             }}
           />
@@ -622,7 +688,7 @@ export function PaymentsView() {
         })}
 
         <p className="text-xs text-ink-500 dark:text-ink-400 pb-6">
-          Salaries come from Team resources, fixed costs from Overheads in the months they are paid (set each item's payment in Overheads; card items make up the card bill, claims budgets are left to the claims), the rest from the outflows and commissions of the <Link href="/forecast" className="font-semibold text-accent-700 dark:text-accent-400 hover:underline">Financial forecast</Link>. Ticking a forecast expense or commission here marks it paid there too. Change a salary or fixed cost for this month by clicking its amount.
+          Salaries come from Team resources, fixed costs from Overheads in the months they are paid (set each item's payment in Overheads; card items make up the card bill, claims budgets are left to the claims), the rest from the outflows and commissions of the <Link href="/forecast" className="font-semibold text-accent-700 dark:text-accent-400 hover:underline">Financial forecast</Link>. Ticking a forecast expense or commission here marks it paid there too. Payments added here, and what is moved to a later month, become forecast expenses in their group; changed salaries, fixed costs, the card statement and repeating payments update the forecast's salaries and overheads line. Change a salary or fixed cost for this month by clicking its amount.
         </p>
       </div>
 
@@ -644,6 +710,7 @@ export function PaymentsView() {
         isOpen={payersOpen}
         setup={setup}
         baseCurrency={base}
+        teams={categories.filter(c => c.type !== 'external')}
         onClose={() => setPayersOpen(false)}
         onSave={next => { writeSetup(next); setPayersOpen(false); }}
       />
@@ -666,8 +733,8 @@ function PaymentRow({ line: l, payers, money, onToggle, onPartial, onAmount, onP
   nextLabel: string;
 }) {
   const [editingAmount, setEditingAmount] = useState(false);
-  const fromForecast = l.kind === 'expense' || l.kind === 'repeating' || l.kind === 'commission';
-  const canEditAmount = l.kind === 'salary' || l.kind === 'overhead' || l.kind === 'manual' || l.kind === 'card' || l.kind === 'recurring';
+  const fromForecast = (l.kind === 'expense' && !l.addedHere) || l.kind === 'repeating' || l.kind === 'commission';
+  const canEditAmount = l.kind === 'salary' || l.kind === 'overhead' || l.kind === 'manual' || l.kind === 'card' || l.kind === 'recurring' || l.kind === 'expense';
   const [showBreakdown, setShowBreakdown] = useState(false);
   const moved = !!l.movedTo;
   return (
@@ -727,7 +794,7 @@ function PaymentRow({ line: l, payers, money, onToggle, onPartial, onAmount, onP
           <button
             onClick={() => canEditAmount && setEditingAmount(true)}
             className={`text-sm font-bold tabular-nums ${l.paid || moved ? 'text-ink-500 dark:text-ink-400' : 'text-ink-900 dark:text-ink-100'} ${canEditAmount ? 'hover:underline decoration-dotted underline-offset-2' : 'cursor-default'}`}
-            title={canEditAmount ? (l.amount !== l.calculated ? `Changed for this month (calculated ${money(l.calculated)}). Click to edit.` : 'Click to change for this month') : 'Change it in the Financial forecast'}
+            title={l.kind === 'expense' ? 'Click to change (in the forecast too)' : canEditAmount ? (l.amount !== l.calculated ? `Changed for this month (calculated ${money(l.calculated)}). Click to edit.` : 'Click to change for this month') : 'Change it in the Financial forecast'}
           >
             {money(l.amount)}{l.amount !== l.calculated && l.kind !== 'manual' && l.kind !== 'card' ? '*' : ''}
           </button>
@@ -766,7 +833,7 @@ function PaymentRow({ line: l, payers, money, onToggle, onPartial, onAmount, onP
             <ArrowRightCircle size={15} />
           </button>
         )}
-        {(l.kind === 'manual' || l.kind === 'recurring') && (
+        {(l.kind === 'manual' || l.kind === 'recurring' || l.addedHere) && (
           <button onClick={onDelete} title={l.kind === 'recurring' ? 'Stop repeating from this month' : 'Delete'} aria-label="Delete" className="p-1 rounded-md text-ink-400 hover:text-negative-600 hover:bg-ink-100 dark:hover:bg-ink-800 opacity-0 group-hover:opacity-100 focus-visible:opacity-100">
             <Trash2 size={14} />
           </button>
@@ -776,16 +843,20 @@ function PaymentRow({ line: l, payers, money, onToggle, onPartial, onAmount, onP
   );
 }
 
-function AddPaymentForm({ sections, payers, defaultPayerId, onAdd, onCancel }: {
+function AddPaymentForm({ sections, groups, payers, defaultPayerId, onAdd, onCancel }: {
   sections: string[];
+  groups: string[]; // the forecast's groups
   payers: PaymentsSetup['payers'];
   defaultPayerId?: string;
-  onAdd: (item: { section: string; name: string; amount: number; payerId?: string; note?: string }, repeat: { every: 1 | 3; until?: string } | null) => void;
+  onAdd: (item: { section: string; name: string; amount: number; payerId?: string; note?: string; newGroup?: boolean }, repeat: { every: 1 | 3; until?: string } | null) => void;
   onCancel: () => void;
 }) {
   const [repeat, setRepeat] = useState<'no' | '1' | '3'>('no');
   const [until, setUntil] = useState('');
   const [section, setSection] = useState(OTHER);
+  const [newGroup, setNewGroup] = useState('');
+  const NEW = '__new__';
+  const finalSection = section === NEW ? newGroup.trim() : section;
   const [name, setName] = useState('');
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
@@ -793,13 +864,21 @@ function AddPaymentForm({ sections, payers, defaultPayerId, onAdd, onCancel }: {
   const value = parseAmount(amount);
   return (
     <form
-      onSubmit={e => { e.preventDefault(); if (!name.trim() || !(value > 0)) return; onAdd({ section, name: name.trim(), amount: value, payerId: payerId || undefined, note: note.trim() || undefined }, repeat === 'no' ? null : { every: repeat === '3' ? 3 : 1, until: until || undefined }); }}
+      onSubmit={e => { e.preventDefault(); if (!name.trim() || !(value > 0) || !finalSection) return; onAdd({ section: finalSection, newGroup: section === NEW && !groups.includes(finalSection) && !sections.includes(finalSection), name: name.trim(), amount: value, payerId: payerId || undefined, note: note.trim() || undefined }, repeat === 'no' ? null : { every: repeat === '3' ? 3 : 1, until: until || undefined }); }}
       className="grid grid-cols-1 md:grid-cols-[150px_minmax(0,1fr)_minmax(0,1fr)_150px_120px] gap-2 items-end p-4 rounded-2xl bg-white dark:bg-ink-900 border border-accent-200 dark:border-accent-900"
     >
-      <label className="text-xs font-medium text-ink-500 dark:text-ink-400">Section
-        <select value={section} onChange={e => setSection(e.target.value)} className={`${fieldClass} mt-1 w-full py-1.5 text-sm`}>
-          {[...new Set([...sections, 'Suppliers'])].map(s => <option key={s} value={s}>{s}</option>)}
-        </select>
+      <label className="text-xs font-medium text-ink-500 dark:text-ink-400">Group
+        {section === NEW ? (
+          <input autoFocus value={newGroup} onChange={e => setNewGroup(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setSection(OTHER); }} placeholder="New group name" className={`${fieldClass} mt-1 w-full py-1.5 text-sm`} />
+        ) : (
+          <select value={section} onChange={e => setSection(e.target.value)} className={`${fieldClass} mt-1 w-full py-1.5 text-sm`}>
+            <option value={SALARIES}>{SALARIES}</option>
+            <option value={FIXED}>{FIXED}</option>
+            {groups.length > 0 && <optgroup label="Forecast groups">{groups.map(g => <option key={g} value={g}>{g}</option>)}</optgroup>}
+            {[...new Set(sections)].filter(s => s !== SALARIES && s !== FIXED && !groups.includes(s)).map(s => <option key={s} value={s}>{s}</option>)}
+            <option value={NEW}>+ New group…</option>
+          </select>
+        )}
       </label>
       <label className="text-xs font-medium text-ink-500 dark:text-ink-400">Payment
         <input autoFocus value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Accountant, VAT, bonus" className={`${fieldClass} mt-1 w-full py-1.5 text-sm`} />
@@ -828,10 +907,10 @@ function AddPaymentForm({ sections, payers, defaultPayerId, onAdd, onCancel }: {
           <input type="month" value={until} onChange={e => setUntil(e.target.value)} className={`${fieldClass} mt-1 w-full py-1.5 text-sm`} />
         </label>
       ) : <span className="hidden md:block" />}
-      <p className="md:col-span-2 text-[11px] text-ink-500 dark:text-ink-400 self-center">{repeat !== 'no' ? 'Repeating payments also count in the forecast’s running costs.' : ''}</p>
+      <p className="md:col-span-2 text-[11px] text-ink-500 dark:text-ink-400 self-center">{repeat !== 'no' ? 'Repeating payments count in the forecast’s salaries and overheads line.' : 'Added to the forecast as an expense of this month.'}</p>
       <div className="flex gap-2 justify-end">
         <SecondaryButton type="button" onClick={onCancel}>Cancel</SecondaryButton>
-        <PrimaryButton type="submit" disabled={!name.trim() || !(value > 0)}><Wallet size={14} className="inline mr-1" />Add</PrimaryButton>
+        <PrimaryButton type="submit" disabled={!name.trim() || !(value > 0) || !finalSection}><Wallet size={14} className="inline mr-1" />Add</PrimaryButton>
       </div>
     </form>
   );

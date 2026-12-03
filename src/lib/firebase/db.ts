@@ -901,13 +901,13 @@ export const savePaymentsSetup = async (setup: PaymentsSetup) => {
  * open elsewhere: reads the latest version, applies the change and saves it as a new version,
  * which open forecast pages merge in.
  */
-export const updateForecastLines = async (change: (p: Pick<ForecastProfile, 'rows' | 'outflows'>) => Pick<ForecastProfile, 'rows' | 'outflows'>) => {
+export const updateForecastLines = async (change: (p: Pick<ForecastProfile, 'rows' | 'outflows' | 'groups'>) => Pick<ForecastProfile, 'rows' | 'outflows' | 'groups'>) => {
   const ref = await forecastDocRef();
   await runTransaction(db, async tx => {
     const snap = await tx.get(ref);
     const data = snap.data() as ForecastProfile;
-    const next = change({ rows: data.rows || [], outflows: data.outflows || [] });
-    tx.update(ref, sanitize(JSON.parse(JSON.stringify({ rows: next.rows, outflows: next.outflows, updatedAt: Date.now() }))) as any);
+    const next = change({ rows: data.rows || [], outflows: data.outflows || [], groups: data.groups || [] });
+    tx.update(ref, sanitize(JSON.parse(JSON.stringify({ rows: next.rows, outflows: next.outflows, groups: next.groups || [], updatedAt: Date.now() }))) as any);
   });
   logActivity({ action: 'update', area: 'forecastProfile', docId: ref.id, summary: 'Marked forecast payments from the payments checklist', coalesce: true });
 };

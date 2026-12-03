@@ -10,8 +10,7 @@ import { McpContext } from './auth';
 import { readEntries } from '@/lib/activityServer';
 import { pillShares } from '@/lib/forecast/collections';
 import { listChanges } from './changes';
-import { buildChecklist, countsInCash, monthCollections, rateFor } from '@/lib/payments/checklist';
-import { runningCash } from '@/lib/payments/schedule';
+import { buildChecklist, countsInCash, monthCollections, rateFor, runningForMonth } from '@/lib/payments/checklist';
 
 // Read-only tools for the AI connection. Every query is scoped to the caller's company, and the
 // same visibility rules as the app apply: salaries, hourly rates, overheads and the cash-flow
@@ -453,8 +452,12 @@ export const TOOLS: ToolDef[] = [
       const count = int(args, 'months', 12, 1, 36);
       const includeLines = bool(args, 'include_lines', false);
       const rc = await runningCosts(data);
-      const overheadsDoc = await data.overheads();
-      const running = (m: string) => runningCash({ month: m, currentMonth: currentMonth(), salaries: rc.salaries, overheads: overheadsDoc, forecast: profile }).total;
+      const [overheadsDoc, teamMembers, teamCats] = await Promise.all([data.overheads(), data.members(), data.categories()]);
+      const runningCache = new Map<string, number>();
+      const running = (m: string) => {
+        if (!runningCache.has(m)) runningCache.set(m, runningForMonth({ month: m, currentMonth: currentMonth(), members: teamMembers, categories: teamCats, overheads: overheadsDoc, forecast: profile }).total);
+        return runningCache.get(m)!;
+      };
       const weight = (profile.possibleConversionPercent ?? 50) / 100;
       const opening = profile.openingMonthKey || profile.startMonthKey || currentMonth();
       const rows = profile.rows || [];

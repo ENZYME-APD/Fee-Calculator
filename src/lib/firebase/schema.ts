@@ -293,6 +293,7 @@ export interface ForecastOutflowItem {
   linkedToOverheads?: boolean; // base amount = monthly salaries (Team resources) + active overhead items / 12 (Overheads)
   monthlyAdjustments?: Record<string, number>; // YYYY-MM -> +/- correction on top of the month's amount
   groupId?: string;
+  paymentsSection?: string; // created by the Payments page for payments added there (its section there)
 }
 
 export interface ForecastProfile {
@@ -333,8 +334,9 @@ export interface PaymentsSetup {
   salarySplits?: Record<string, PaymentSplit[]>; // team member id -> fixed parts paid by other payers; the rest goes to the member's payer
   payerOf?: Record<string, string>; // source key (salary:<memberId>, overhead:<itemId>, line:<outflowId>, commission:<name>) -> payer id (last chosen)
   rates?: Record<string, number>; // currency -> company currency per 1 unit (last used)
-  card?: { name?: string; payerId?: string }; // the company credit card (one for now)
+  card?: { name?: string; enabled?: boolean }; // the company credit card (one for now); who pays its bill is chosen in the checklist
   excluded?: string[]; // sections or section/group not counted in the totals (still listed)
+  partnerTeams?: string[]; // team categories counted as partners in the summary (default: names with "partner")
   recurring?: RecurringPayment[]; // payments that repeat, added on the Payments page
 }
 
@@ -359,6 +361,7 @@ export interface PaymentLineState {
   payerId?: string; // payer when it was paid
   note?: string;
   movedTo?: string; // YYYY-MM: what was left unpaid was moved to that month
+  movedRef?: string; // <outflowId>:<pillId> of the forecast expense it became there
 }
 
 export interface PaymentManualItem {

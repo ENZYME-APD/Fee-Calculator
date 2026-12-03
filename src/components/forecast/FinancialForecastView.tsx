@@ -61,7 +61,7 @@ import {
   getCategories
 } from '@/lib/firebase/db';
 import { computeProjectFinancials } from '@/lib/utils/projectFinancials';
-import { runningCash, RunningCash } from '@/lib/payments/schedule';
+import { runningForMonth } from '@/lib/payments/checklist';
 import { getAllocationRate } from '@/lib/utils/allocationCost';
 import { useAppSettings } from '@/lib/auth/AuthContext';
 import { Card } from '@/components/ui/Card';
@@ -340,9 +340,16 @@ export function FinancialForecastView() {
   // timing), the company card's bill and repeating payments from the Payments page
   const [overheadsData, setOverheadsData] = useState<OverheadsProfile | null>(null);
   const [paymentsData, setPaymentsData] = useState<Pick<ForecastProfile, 'payments' | 'paymentsSetup'> | null>(null);
-  const runningFor = useCallback((m: string): RunningCash =>
-    runningCash({ month: m, currentMonth: getCurrentMonthKey(), salaries: runningCosts.salaries, overheads: overheadsData, forecast: paymentsData }),
-  [runningCosts.salaries, overheadsData, paymentsData]);
+  const [teamData, setTeamData] = useState<{ members: TeamMember[]; categories: TeamCategory[] }>({ members: [], categories: [] });
+  // As the Payments page has the month: amounts changed there, payments moved to later months,
+  // the card statement and repeating payments; untouched months use the calculated figures
+  const runningFor = useMemo(() => {
+    const cache = new Map<string, ReturnType<typeof runningForMonth>>();
+    return (m: string) => {
+      if (!cache.has(m)) cache.set(m, runningForMonth({ month: m, currentMonth: getCurrentMonthKey(), members: teamData.members, categories: teamData.categories, overheads: overheadsData, forecast: paymentsData as ForecastProfile | null }));
+      return cache.get(m)!;
+    };
+  }, [teamData, overheadsData, paymentsData]);
 
   // Rows and Outflows
   const [rows, setRows] = useState<ForecastRow[]>([]);
@@ -461,6 +468,7 @@ export function FinancialForecastView() {
           .reduce((sum, i) => sum + (i.yearlyCost || 0), 0) / 12);
         setRunningCosts({ salaries, overheads: overheadItems, total: salaries + overheadItems });
         setOverheadsData(overheadsProfile);
+        setTeamData({ members, categories: teamCategories });
         setPaymentsData(existingProfile ? { payments: existingProfile.payments, paymentsSetup: existingProfile.paymentsSetup } : null);
         if (existingProfile) {
           savedVersion.current = existingProfile.updatedAt ?? null;
@@ -1620,10 +1628,12 @@ export function FinancialForecastView() {
                           const rc = runningFor(m);
                           const parts = [
                             `Salaries: ${fmt(rc.salaries)}`,
-                            rc.bank ? `Overheads by transfer: ${fmt(rc.bank)}` : '',
-                            rc.card ? `Company card: ${fmt(rc.card)}${rc.cardActual !== undefined ? ' (statement)' : ' (estimate)'}` : '',
+                            rc.fixed ? `Fixed costs by transfer: ${fmt(rc.fixed)}` : '',
+                            rc.card ? `Company card: ${fmt(rc.card)}${rc.cardIsStatement ? ' (statement)' : ' (estimate)'}` : '',
                             rc.claimsBudget ? `Claims budget (estimate): ${fmt(rc.claimsBudget)}` : '',
                             rc.recurring ? `Repeating payments: ${fmt(rc.recurring)}` : '',
+                            rc.other ? `Other payments: ${fmt(rc.other)}` : '',
+                            'As on the Payments page',
                           ].filter(Boolean).join('\n');
                           return <span className="font-semibold text-ink-700 dark:text-ink-300" title={parts}>-{fmt(rc.total)}</span>;
                         })()

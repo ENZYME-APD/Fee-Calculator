@@ -37,6 +37,7 @@ export interface PaymentLine {
   manualId?: string;
   carriedFrom?: string;
   recurringId?: string;
+  addedHere?: boolean; // a forecast expense added from the Payments page: it can be edited and deleted here
   breakdown?: { name: string; amount: number }[]; // what the card bill is made of (estimate)
 }
 
@@ -110,17 +111,17 @@ export function buildChecklist(args: {
   const pm: PaymentMonth = forecast?.payments?.[month] || {};
   const states = pm.states || {};
   const sections = new Map<string, PaymentLine[]>();
-  const add = (l: Omit<PaymentLine, 'amount' | 'paid' | 'paidAmount' | 'remaining' | 'state' | 'movedTo'> & { paidFlag?: boolean }) => {
+  const add = (l: Omit<PaymentLine, 'amount' | 'paid' | 'paidAmount' | 'remaining' | 'state' | 'movedTo'> & { paidFlag?: boolean; keep?: boolean }) => {
     const state = states[l.key] || {};
     const amount = r2(state.amount ?? l.calculated);
     const paid = l.paidFlag ?? !!state.paid;
     const paidAmount = paid ? amount : r2(Math.min(state.paidAmount || 0, amount));
     const movedTo = !paid ? state.movedTo : undefined;
     const remaining = paid || movedTo ? 0 : r2(amount - paidAmount);
-    const { paidFlag: _ignored, ...rest } = l;
+    const { paidFlag: _ignored, keep, ...rest } = l;
     void _ignored;
     const line: PaymentLine = { ...rest, amount, paid, paidAmount, remaining, movedTo, state, payerId: l.payerFixed ? l.payerId : l.manualId || l.recurringId ? resolvePayer(forecast, month, undefined, l.payerId) : resolvePayer(forecast, month, l.sourceKey, paid ? state.payerId : undefined) };
-    if (!amount && !paid && !l.manualId) return; // nothing to pay this month
+    if (!amount && !paid && !l.manualId && !keep) return; // nothing to pay this month
     if (!sections.has(l.section)) sections.set(l.section, []);
     sections.get(l.section)!.push(line);
   };
@@ -156,11 +157,11 @@ export function buildChecklist(args: {
   }));
   const card = forecast?.paymentsSetup?.card;
   const cardEstimate = r2(cardItems.reduce((t, x) => t + x.amount, 0));
-  if (cardEstimate > 0 || states[CARD_KEY]?.amount !== undefined) {
+  if (card?.enabled || cardEstimate > 0 || states[CARD_KEY]?.amount !== undefined) {
     add({
       key: CARD_KEY, sourceKey: CARD_KEY, kind: 'card', section: FIXED, group: 'Company card', name: card?.name || 'Company card',
       detail: states[CARD_KEY]?.amount !== undefined ? `Statement · estimate ${cardEstimate.toLocaleString('en-US')}` : `Estimate from ${cardItems.length} item${cardItems.length === 1 ? '' : 's'}: enter the statement`,
-      calculated: cardEstimate, breakdown: cardItems,
+      calculated: cardEstimate, breakdown: cardItems, keep: true,
     });
   }
 
@@ -176,8 +177,18 @@ export function buildChecklist(args: {
   const groupName = new Map((forecast?.groups || []).map(g => [g.id, g.name]));
   (forecast?.outflows || []).forEach(o => {
     if (o.type === 'burn' || (o.linkedToOverheads ?? o.id === 'burn_base')) return;
-    const section = (o.groupId && groupName.get(o.groupId)) || OTHER;
     const pills = o.monthlyPills?.[month] || [];
+    if (o.paymentsSection) {
+      // Payments added on this page live in the forecast as expenses of a line per section
+      const sec = (o.groupId && groupName.get(o.groupId)) || o.paymentsSection;
+      pills.forEach(p => add({
+        key: `expense:${o.id}:${p.id}`, sourceKey: `pill:${p.id}`, kind: 'expense', section: sec,
+        group: sec === SALARIES || sec === FIXED ? (/moved from/i.test(p.description || '') ? 'Moved from earlier months' : 'Added by hand') : undefined,
+        name: p.description || o.name, calculated: p.amount || 0, paidFlag: !!p.paid, outflowId: o.id, pillId: p.id, addedHere: true,
+      }));
+      return;
+    }
+    const section = (o.groupId && groupName.get(o.groupId)) || OTHER;
     if (pills.length) {
       pills.forEach(p => add({
         key: `expense:${o.id}:${p.id}`, sourceKey: `line:${o.id}`, kind: 'expense', section, name: o.name, detail: p.description,
@@ -221,4 +232,46 @@ export function monthCollections(forecast: ForecastProfile | null, month: string
     if (p.paid) received += p.amount || 0; else expected += p.amount || 0;
   }));
   return { received, expected };
+}
+
+/**
+ * Forecast line that holds the payments added on the Payments page: one per forecast group (shown
+ * in that group), and one each for salaries, fixed costs, commissions and payments with no group.
+ */
+export function paymentsLineFor(section: string, groupId?: string) {
+  if (groupId) return { id: `pay_g_${groupId}`, name: 'Added on the Payments page', section, groupId };
+  const slug = section.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'other';
+  const name = section === SALARIES ? 'Salary payments' : section === FIXED ? 'Other fixed costs' : section;
+  return { id: `pay_${slug}`, name, section, groupId: undefined };
+}
+
+/**
+ * The forecast's running-costs line for a month, as the Payments page has it: salaries and fixed
+ * costs (with amounts changed for the month, without what was moved to a later month), the card
+ * bill, repeating payments, older one-off payments, and claims budgets for future months.
+ */
+export function runningForMonth(args: {
+  month: string;
+  currentMonth: string;
+  members: TeamMember[];
+  categories: TeamCategory[];
+  overheads: OverheadsProfile | null;
+  forecast: ForecastProfile | null;
+}) {
+  const lines = buildChecklist(args).flatMap(s => s.lines);
+  const part = (kinds: PaymentKind[]) => r2(lines.filter(l => kinds.includes(l.kind)).reduce((t, l) => t + (l.movedTo ? l.paidAmount : l.amount), 0));
+  const salaries = part(['salary']);
+  const fixed = part(['overhead']);
+  const card = part(['card']);
+  const recurring = part(['recurring']);
+  const other = part(['manual']);
+  let claimsBudget = 0;
+  if (args.month > args.currentMonth) {
+    (args.overheads?.categories || []).forEach(c => (c.items || []).forEach(i => { if (viaOf(i) === 'claims') claimsBudget += overheadDue(i, args.month); }));
+  }
+  const cardLine = lines.find(l => l.kind === 'card');
+  return {
+    salaries, fixed, card, cardIsStatement: cardLine?.state.amount !== undefined, recurring, other, claimsBudget: r2(claimsBudget),
+    total: r2(salaries + fixed + card + recurring + other + claimsBudget),
+  };
 }
