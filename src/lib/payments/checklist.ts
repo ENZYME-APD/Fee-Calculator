@@ -15,6 +15,7 @@ export interface PaymentLine {
   sourceKey?: string; // key of the payer default (salary:<id>, overhead:<id>, line:<id>, commission:<name>)
   kind: PaymentKind;
   section: string;
+  group?: string; // team (salaries) or overhead category (fixed costs)
   name: string;
   detail?: string;
   calculated: number; // amount from the source
@@ -123,24 +124,25 @@ export function buildChecklist(args: {
 
   // A salary or fixed cost: parts paid by other payers this month, the rest by its own payer.
   // A changed amount this month (state.amount on the main line) is the total before the parts.
-  const addSplit = (sk: string, kind: PaymentKind, section: string, name: string, detail: string | undefined, total: number) => {
+  const addSplit = (sk: string, kind: PaymentKind, section: string, group: string, name: string, detail: string | undefined, total: number) => {
     const parts = splitsFor(forecast, month, sk);
-    parts.forEach(s => add({ key: `${sk}:${s.payerId}`, kind, section, name, detail, calculated: s.amount, payerId: s.payerId, payerFixed: true, sourceKey: sk }));
+    parts.forEach(s => add({ key: `${sk}:${s.payerId}`, kind, section, group, name, detail, calculated: s.amount, payerId: s.payerId, payerFixed: true, sourceKey: sk }));
     const rest = r2(total - parts.reduce((t, x) => t + x.amount, 0));
-    if (rest > 0 || !parts.length) add({ key: sk, sourceKey: sk, kind, section, name, detail, calculated: Math.max(0, rest), splittable: true });
+    if (rest > 0 || !parts.length) add({ key: sk, sourceKey: sk, kind, section, group, name, detail, calculated: Math.max(0, rest), splittable: true });
   };
 
   // Salaries: internal team
   const external = new Set(categories.filter(c => c.type === 'external').map(c => c.id));
   members
     .filter(m => (!m.category || !external.has(m.category)) && (m.salary || 0) > 0)
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .forEach(m => addSplit(`salary:${m.id}`, 'salary', SALARIES, m.name, m.position, m.salary || 0));
+    .map(m => ({ m, cat: categories.find(c => c.id === m.category) }))
+    .sort((a, b) => (a.cat?.order ?? 999) - (b.cat?.order ?? 999) || (a.cat?.name || '').localeCompare(b.cat?.name || '') || a.m.name.localeCompare(b.m.name))
+    .forEach(({ m, cat }) => addSplit(`salary:${m.id}`, 'salary', SALARIES, cat?.name || 'No team', m.name, m.position, m.salary || 0));
 
   // Fixed costs: active overhead items, a twelfth of their yearly cost
   (overheads?.categories || []).forEach(c => (c.items || []).forEach(i => {
     if (i.isActive === false || !(i.yearlyCost > 0)) return;
-    addSplit(`overhead:${i.id}`, 'overhead', FIXED, i.name, c.name, r2(i.yearlyCost / 12));
+    addSplit(`overhead:${i.id}`, 'overhead', FIXED, c.name, i.name, undefined, r2(i.yearlyCost / 12));
   }));
 
   // Forecast outflow lines (not the running-costs line): expenses, else the repeating amount
@@ -173,7 +175,7 @@ export function buildChecklist(args: {
 
   // Added by hand (one-offs and what was moved from an earlier month)
   (pm.manual || []).forEach(i => add({
-    key: `manual:${i.id}`, kind: 'manual', section: i.section || OTHER, name: i.name, detail: i.note,
+    key: `manual:${i.id}`, kind: 'manual', section: i.section || OTHER, group: i.section === SALARIES || i.section === FIXED ? (i.carriedFrom ? 'Moved from earlier months' : 'Added by hand') : undefined, name: i.name, detail: i.note,
     calculated: i.amount, manualId: i.id, carriedFrom: i.carriedFrom, sourceKey: undefined,
     ...(i.payerId ? { payerId: i.payerId } : {}),
   }));

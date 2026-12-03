@@ -2,7 +2,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
-  ChevronLeft, ChevronRight, CheckCircle2, Circle, Plus, Trash2, ArrowRightCircle, Wallet, Settings2, RefreshCw, Lock, X, Split, Landmark,
+  ChevronLeft, ChevronRight, ChevronDown, CheckCircle2, Circle, Plus, Trash2, ArrowRightCircle, Wallet, Settings2, RefreshCw, Lock, X, Split, Landmark,
 } from 'lucide-react';
 import { useAuth, useAppSettings } from '@/lib/auth/AuthContext';
 import {
@@ -45,6 +45,16 @@ export function PaymentsView() {
   const [adding, setAdding] = useState(false);
   const [splitting, setSplitting] = useState<PaymentLine | null>(null);
   const [fetchingRates, setFetchingRates] = useState(false);
+  // Collapsed sections and teams, remembered in this browser
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => {
+    try { return new Set(JSON.parse(localStorage.getItem('payments.collapsed') || '[]')); } catch { return new Set(); }
+  });
+  const toggleCollapsed = (key: string) => setCollapsed(prev => {
+    const next = new Set(prev);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    try { localStorage.setItem('payments.collapsed', JSON.stringify([...next])); } catch { /* not available */ }
+    return next;
+  });
 
   const loadSources = useRef(async () => {});
   loadSources.current = async () => {
@@ -492,33 +502,69 @@ export function PaymentsView() {
         {sections.map(section => {
           const paid = section.lines.filter(l => l.paid).length;
           const pending = sum(section.lines, l => l.remaining);
+          const open = !collapsed.has(section.title);
+          const groups = [...new Set(section.lines.map(l => l.group || ''))];
+          const grouped = groups.length > 1 || !!groups[0];
+          const row = (l: PaymentLine) => (
+            <PaymentRow
+              key={l.key}
+              line={l}
+              payers={payers}
+              money={money}
+              onToggle={() => togglePaid(l)}
+              onPartial={v => setPartial(l, v)}
+              onAmount={v => setAmount(l, v)}
+              onPayer={id => setPayer(l, id)}
+              onMove={() => moveToNext([l])}
+              onUndoMove={() => undoMove(l)}
+              onDelete={() => deleteManual(l)}
+              onSplit={payers.length > 1 && (l.splittable || l.payerFixed) ? () => setSplitting(l) : undefined}
+              nextLabel={monthLabel(nextMonth(month))}
+            />
+          );
           return (
             <div key={section.title} className="rounded-2xl bg-white dark:bg-ink-900 border border-ink-200 dark:border-ink-800 overflow-hidden">
-              <div className="flex items-center justify-between gap-3 px-4 py-2.5 bg-ink-50 dark:bg-ink-950/50 border-b border-ink-200 dark:border-ink-800">
-                <h3 className="text-sm font-bold text-ink-800 dark:text-ink-200">{section.title}</h3>
+              <button
+                onClick={() => toggleCollapsed(section.title)}
+                aria-expanded={open}
+                className={`w-full flex items-center justify-between gap-3 px-4 py-2.5 bg-ink-50 dark:bg-ink-950/50 hover:bg-ink-100/70 dark:hover:bg-ink-950 text-left ${open ? 'border-b border-ink-200 dark:border-ink-800' : ''}`}
+              >
+                <h3 className="text-sm font-bold text-ink-800 dark:text-ink-200 flex items-center gap-1.5">
+                  <ChevronDown size={15} className={`text-ink-500 transition-transform ${open ? '' : '-rotate-90'}`} />
+                  {section.title}
+                </h3>
                 <p className="text-xs text-ink-500 dark:text-ink-400">
                   {paid}/{section.lines.length} paid{pending > 0 && <> · <span className="font-semibold text-negative-600 dark:text-negative-400">{money(pending)} to pay</span></>}
                 </p>
-              </div>
-              <div className="divide-y divide-ink-100 dark:divide-ink-800">
-                {section.lines.map(l => (
-                  <PaymentRow
-                    key={l.key}
-                    line={l}
-                    payers={payers}
-                    money={money}
-                    onToggle={() => togglePaid(l)}
-                    onPartial={v => setPartial(l, v)}
-                    onAmount={v => setAmount(l, v)}
-                    onPayer={id => setPayer(l, id)}
-                    onMove={() => moveToNext([l])}
-                    onUndoMove={() => undoMove(l)}
-                    onDelete={() => deleteManual(l)}
-                    onSplit={payers.length > 1 && (l.splittable || l.payerFixed) ? () => setSplitting(l) : undefined}
-                    nextLabel={monthLabel(nextMonth(month))}
-                  />
-                ))}
-              </div>
+              </button>
+              {open && (
+                <div className="divide-y divide-ink-100 dark:divide-ink-800">
+                  {!grouped ? section.lines.map(row) : groups.map(g => {
+                    const list = section.lines.filter(l => (l.group || '') === g);
+                    const key = `${section.title}/${g}`;
+                    const gOpen = !collapsed.has(key);
+                    const gPending = sum(list, l => l.remaining);
+                    return (
+                      <div key={key}>
+                        <button
+                          onClick={() => toggleCollapsed(key)}
+                          aria-expanded={gOpen}
+                          className="w-full flex items-center justify-between gap-3 pl-6 pr-4 py-1.5 bg-ink-50/50 dark:bg-ink-950/20 hover:bg-ink-100/50 dark:hover:bg-ink-950/40 text-left border-b border-ink-100 dark:border-ink-800"
+                        >
+                          <span className="text-xs font-semibold text-ink-700 dark:text-ink-300 flex items-center gap-1.5">
+                            <ChevronDown size={13} className={`text-ink-500 transition-transform ${gOpen ? '' : '-rotate-90'}`} />
+                            {g || 'Other'}
+                          </span>
+                          <span className="text-[11px] text-ink-500 dark:text-ink-400">
+                            {list.filter(l => l.paid).length}/{list.length} paid{gPending > 0 && <> · <span className="font-semibold text-negative-600 dark:text-negative-400">{money(gPending)}</span></>}
+                          </span>
+                        </button>
+                        {gOpen && <div className="divide-y divide-ink-100 dark:divide-ink-800">{list.map(row)}</div>}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           );
         })}
