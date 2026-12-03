@@ -363,6 +363,13 @@ export function PaymentsView() {
   });
   const withBalances = accounts.filter(a => a.payer.inCash && a.start !== undefined);
   const balancesTotal = withBalances.length ? r2(withBalances.reduce((t, a) => t + (a.startBase ?? 0), 0)) : undefined;
+  const ACCOUNTS_KEY = '__accounts';
+  const accountsOpen = !collapsed.has(ACCOUNTS_KEY);
+  const accountsTotal = (() => {
+    const counted = accounts.filter(a => a.payer.inCash && a.startBase !== undefined);
+    if (!counted.length) return null;
+    return { start: r2(counted.reduce((t, a) => t + a.startBase!, 0)), left: r2(counted.reduce((t, a) => t + a.startBase! - a.paid - a.pending, 0)) };
+  })();
   const missingRates = [...new Set(accounts.filter(a => a.start !== undefined && !a.rate).map(a => a.currency))];
   const bankCash = balancesTotal ?? pm.bankCash ?? openingCash;
   const inCash = (l: PaymentLine) => countsInCash(payers, l.payerId);
@@ -498,14 +505,23 @@ export function PaymentsView() {
 
         {accounts.length > 0 && (
           <div className="rounded-2xl bg-white dark:bg-ink-900 border border-ink-200 dark:border-ink-800 overflow-hidden">
-            <div className="flex items-center justify-between gap-3 px-4 py-2.5 bg-ink-50 dark:bg-ink-950/50 border-b border-ink-200 dark:border-ink-800">
-              <h3 className="text-sm font-bold text-ink-800 dark:text-ink-200 flex items-center gap-2"><Landmark size={14} /> Accounts</h3>
-              {accounts.some(a => a.currency !== base) && (
+            <div className={`flex items-center justify-between gap-3 px-4 py-2.5 bg-ink-50 dark:bg-ink-950/50 ${accountsOpen ? 'border-b border-ink-200 dark:border-ink-800' : ''}`}>
+              <button onClick={() => toggleCollapsed(ACCOUNTS_KEY)} aria-expanded={accountsOpen} className="text-sm font-bold text-ink-800 dark:text-ink-200 flex items-center gap-2 hover:text-ink-950 dark:hover:text-ink-50">
+                <ChevronDown size={15} className={`text-ink-500 transition-transform ${accountsOpen ? '' : '-rotate-90'}`} />
+                <Landmark size={14} /> Accounts
+                {!accountsOpen && accountsTotal && (
+                  <span className="ml-2 text-xs font-normal text-ink-500 dark:text-ink-400 tabular-nums">
+                    {money(accountsTotal.start)} → <span className={`font-semibold ${accountsTotal.left < 0 ? 'text-negative-700 dark:text-negative-300' : 'text-ink-800 dark:text-ink-100'}`}>{money(accountsTotal.left)}</span> left
+                  </span>
+                )}
+              </button>
+              {accountsOpen && accounts.some(a => a.currency !== base) && (
                 <button onClick={fetchRates} disabled={fetchingRates} className="text-xs font-semibold text-accent-700 dark:text-accent-400 hover:underline disabled:opacity-50" title="European Central Bank reference rates">
                   {fetchingRates ? 'Getting rates…' : 'Get today’s rates'}
                 </button>
               )}
             </div>
+            {accountsOpen && (<>
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
@@ -590,6 +606,7 @@ export function PaymentsView() {
               </table>
             </div>
             <p className="px-4 py-2 text-[11px] text-ink-500 dark:text-ink-400 border-t border-ink-100 dark:border-ink-800">Each account&apos;s payments are converted from {base} at its rate. &quot;Left after paying&quot; leaves out collections, which aren&apos;t assigned to an account; they are in the end-of-month cash above. Change who pays a line in the checklist to balance the accounts.</p>
+            </>)}
           </div>
         )}
 
