@@ -1,6 +1,6 @@
-import { collection, addDoc, updateDoc, deleteDoc, doc, getDocs, query, where, DocumentData, writeBatch, DocumentSnapshot, getDoc, onSnapshot } from 'firebase/firestore';
+import { collection, addDoc, updateDoc, deleteDoc, doc, getDocs, query, where, DocumentData, writeBatch, DocumentSnapshot, getDoc, onSnapshot, runTransaction } from 'firebase/firestore';
 import { db, auth } from './config';
-import { TeamMember, Project, Phase, Allocation, ProjectCost, Payment, Invite, TeamCategory, User, ProjectTask, DocumentBlock , SavedBlock, OverheadsProfile, ForecastProfile } from './schema';
+import { TeamMember, Project, Phase, Allocation, ProjectCost, Payment, Invite, TeamCategory, User, ProjectTask, DocumentBlock , SavedBlock, OverheadsProfile, ForecastProfile, PaymentMonth, PaymentsSetup } from './schema';
 
 import { logActivity, recentLocalWrite } from '@/lib/activity';
 
@@ -872,6 +872,43 @@ export const getForecastProfile = async (): Promise<ForecastProfile | null> => {
   const snap = await getDocs(q);
   if (snap.empty) return null;
   return extractData(snap.docs[0]) as ForecastProfile;
+};
+
+// --- Payments checklist (stored in the forecast document, which only admins can read) ---
+const forecastDocRef = async () => {
+  const companyId = requireCompanyId();
+  const snap = await getDocs(query(collection(db, 'forecastProfile'), where('companyId', '==', companyId)));
+  if (snap.empty) throw new Error('Open the Financial forecast once to set it up first.');
+  return snap.docs[0].ref;
+};
+
+/** Saves one month of the payments checklist. Doesn't touch the forecast itself. */
+export const savePaymentsMonth = async (month: string, data: PaymentMonth) => {
+  const ref = await forecastDocRef();
+  await updateDoc(ref, { [`payments.${month}`]: sanitize(JSON.parse(JSON.stringify({ ...data, updatedAt: Date.now() }))) } as any);
+  logActivity({ action: 'update', area: 'forecastProfile', docId: ref.id, summary: `Edited the payments checklist (${month})`, coalesce: true });
+};
+
+export const savePaymentsSetup = async (setup: PaymentsSetup) => {
+  const ref = await forecastDocRef();
+  await updateDoc(ref, { paymentsSetup: sanitize(JSON.parse(JSON.stringify(setup))) } as any);
+  logActivity({ action: 'update', area: 'forecastProfile', docId: ref.id, summary: 'Edited the payers of the payments checklist', coalesce: true });
+};
+
+/**
+ * Changes the forecast's lines (e.g. marks an expense paid) safely while the forecast page may be
+ * open elsewhere: reads the latest version, applies the change and saves it as a new version,
+ * which open forecast pages merge in.
+ */
+export const updateForecastLines = async (change: (p: Pick<ForecastProfile, 'rows' | 'outflows'>) => Pick<ForecastProfile, 'rows' | 'outflows'>) => {
+  const ref = await forecastDocRef();
+  await runTransaction(db, async tx => {
+    const snap = await tx.get(ref);
+    const data = snap.data() as ForecastProfile;
+    const next = change({ rows: data.rows || [], outflows: data.outflows || [] });
+    tx.update(ref, sanitize(JSON.parse(JSON.stringify({ rows: next.rows, outflows: next.outflows, updatedAt: Date.now() }))) as any);
+  });
+  logActivity({ action: 'update', area: 'forecastProfile', docId: ref.id, summary: 'Marked forecast payments from the payments checklist', coalesce: true });
 };
 
 /** Live copy of the company's forecast: calls back whenever it is saved (by anyone). */

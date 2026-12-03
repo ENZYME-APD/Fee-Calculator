@@ -9,6 +9,7 @@ export interface Company {
   currency?: string;
   areaUnit?: 'sqm' | 'sqft';
   tier?: 'basic' | 'pro';
+  features?: { payments?: boolean }; // modules switched on per company by a superadmin (custom tier)
   createdAt: number;
   proposal?: ProposalDefaults;
 }
@@ -301,6 +302,56 @@ export interface ForecastProfile {
   rows: ForecastRow[];
   outflows: ForecastOutflowItem[];
   groups?: ForecastGroup[]; // shared by inflow and outflow lines
+  payments?: Record<string, PaymentMonth>; // YYYY-MM -> the month's payments checklist (Payments page)
+  paymentsSetup?: PaymentsSetup;
   updatedAt: number;
+}
+
+// ---------- Payments checklist (custom tier) ----------
+// Lines are built each time from Team resources (salaries), Overheads (fixed costs) and the
+// forecast's outflows and commissions; only what people change is stored: ticks, partial
+// amounts, who paid, notes, one-off and carried-over lines.
+
+/** Who pays: a company bank account, or another company (e.g. a partner's own company). */
+export interface PaymentPayer {
+  id: string;
+  name: string;
+  inCash: boolean; // paid from the company's own bank, so it counts against the forecast's cash
+}
+
+export interface PaymentSplit { payerId: string; amount: number }
+
+export interface PaymentsSetup {
+  payers: PaymentPayer[];
+  defaultPayerId?: string;
+  salarySplits?: Record<string, PaymentSplit[]>; // team member id -> fixed parts paid by other payers; the rest goes to the member's payer
+  payerOf?: Record<string, string>; // source key (salary:<memberId>, overhead:<itemId>, line:<outflowId>, commission:<name>) -> payer id
+}
+
+export interface PaymentLineState {
+  paid?: boolean; // fully paid (for forecast expenses the forecast's own paid flag is the truth)
+  paidAmount?: number; // paid so far, when only part was paid
+  paidOn?: number;
+  amount?: number; // this month's amount, replacing the calculated one
+  payerId?: string; // payer when it was paid
+  note?: string;
+  movedTo?: string; // YYYY-MM: what was left unpaid was moved to that month
+}
+
+export interface PaymentManualItem {
+  id: string;
+  section: string; // e.g. Salaries, Fixed costs, Suppliers, Other
+  name: string;
+  amount: number;
+  payerId?: string;
+  note?: string;
+  carriedFrom?: string; // YYYY-MM it was moved from
+}
+
+export interface PaymentMonth {
+  bankCash?: number; // cash in the bank at the start of the month (all accounts that count)
+  states?: Record<string, PaymentLineState>;
+  manual?: PaymentManualItem[];
+  updatedAt?: number;
 }
 

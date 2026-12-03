@@ -10,6 +10,7 @@ import { McpContext } from './auth';
 import { readEntries } from '@/lib/activityServer';
 import { pillShares } from '@/lib/forecast/collections';
 import { listChanges } from './changes';
+import { buildChecklist, countsInCash, monthCollections } from '@/lib/payments/checklist';
 
 // Read-only tools for the AI connection. Every query is scoped to the caller's company, and the
 // same visibility rules as the app apply: salaries, hourly rates, overheads and the cash-flow
@@ -363,6 +364,54 @@ export const TOOLS: ToolDef[] = [
         overhead_per_person: o?.calculatedOverheadPerPerson ?? null,
         monthly_running_cost: { internal_salaries: rc.salaries, overheads: rc.overheads, total: rc.total },
         categories,
+      };
+    },
+  },
+  {
+    name: 'get_payments_checklist',
+    title: 'Payments checklist',
+    description: 'Admins only, custom plan. The month\'s payments checklist from the Payments page: salaries (split by payer), fixed costs (overheads / 12), forecast expenses and commissions, and payments added by hand, each with amount, payer, paid so far and what is left; totals per payer, and cash at the start, now and at the end of the month (company-cash payers only).',
+    inputSchema: {
+      type: 'object',
+      properties: { month: { type: 'string', description: 'YYYY-MM. Default: the current month.' } },
+      additionalProperties: false,
+    },
+    adminOnly: true,
+    run: async (args, ctx, data) => {
+      if (!(ctx.company as { features?: { payments?: boolean } }).features?.payments) throw new ToolError('The payments checklist is not switched on for this company.');
+      const forecast = await data.forecast();
+      if (!forecast) throw new ToolError('This company has not set up the Financial forecast yet.');
+      const month = str(args, 'month') || currentMonth();
+      if (!/^\d{4}-\d{2}$/.test(month)) throw new ToolError('month must look like 2026-12.');
+      const [members, categories, overheads] = await Promise.all([data.members(), data.categories(), data.overheads()]);
+      const sections = buildChecklist({ month, members, categories, overheads, forecast });
+      const payers = forecast.paymentsSetup?.payers || [];
+      const name = (id?: string) => payers.find(p => p.id === id)?.name || null;
+      const lines = sections.flatMap(s => s.lines);
+      const inCash = lines.filter(l => countsInCash(payers, l.payerId));
+      const sum = (list: typeof lines, f: (l: (typeof lines)[number]) => number) => round(list.reduce((t, l) => t + f(l), 0));
+      const col = monthCollections(forecast, month);
+      const pm = forecast.payments?.[month] || {};
+      const bank = pm.bankCash ?? (month === forecast.openingMonthKey ? forecast.startingBankBalance : undefined);
+      const now = bank !== undefined ? round(bank + col.received - sum(inCash, l => l.paidAmount)) : null;
+      return {
+        month,
+        currency: ctx.company.currency || 'USD',
+        bank_cash_at_start: bank ?? null,
+        collections_received: round(col.received),
+        collections_expected: round(col.expected),
+        paid: sum(lines, l => l.paidAmount),
+        still_to_pay: sum(lines, l => l.remaining),
+        cash_now: now,
+        cash_end_of_month: now !== null ? round(now + col.expected - sum(inCash, l => l.remaining)) : null,
+        by_payer: payers.map(p => ({ payer: p.name, company_cash: p.inCash, paid: sum(lines.filter(l => l.payerId === p.id), l => l.paidAmount), still_to_pay: sum(lines.filter(l => l.payerId === p.id), l => l.remaining) })),
+        sections: sections.map(s => ({
+          section: s.title,
+          lines: s.lines.map(l => ({
+            name: l.name, detail: l.detail || null, amount: l.amount, payer: name(l.payerId), paid: l.paid,
+            paid_so_far: l.paidAmount, left: l.remaining, ...(l.movedTo ? { moved_to: l.movedTo } : {}), source: l.kind,
+          })),
+        })),
       };
     },
   },

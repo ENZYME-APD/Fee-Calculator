@@ -3,7 +3,7 @@ import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useTheme } from 'next-themes';
-import { Calculator, Users, Building, FolderKanban, Moon, Sun, LogOut, Settings, BookOpen, LayoutTemplate, CreditCard, PieChart, ShieldAlert, CalendarDays, FileText, TrendingUp } from 'lucide-react';
+import { Calculator, Users, Building, FolderKanban, Moon, Sun, LogOut, Settings, BookOpen, LayoutTemplate, CreditCard, PieChart, ShieldAlert, CalendarDays, FileText, TrendingUp, Wallet } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { auth, db } from '@/lib/firebase/config';
@@ -16,6 +16,7 @@ export function Navigation() {
   const { user, dbUser } = useAuth();
   const [mounted, setMounted] = React.useState(false);
   const [isLifetime, setIsLifetime] = React.useState(false);
+  const [hasPayments, setHasPayments] = React.useState(false);
   const [companyName, setCompanyName] = React.useState('');
 
   React.useEffect(() => {
@@ -31,6 +32,7 @@ export function Navigation() {
             setIsLifetime(true);
           }
           setCompanyName(data.name);
+          setHasPayments(!!data.features?.payments);
         }
       });
     }
@@ -53,6 +55,8 @@ export function Navigation() {
       { name: 'Team resources', href: '/team', icon: Users },
       { name: 'Overheads calculator', href: '/overheads', icon: Building },
       { name: 'Financial forecast', href: '/forecast', icon: TrendingUp },
+      // Custom tier: switched on per company in the superadmin portal
+      ...(hasPayments ? [{ name: 'Payments', href: '/payments', icon: Wallet }] : []),
     ] : []),
     { name: 'Templates', href: '/templates', icon: LayoutTemplate },
     { name: 'Documentation', href: '/docs', icon: BookOpen },

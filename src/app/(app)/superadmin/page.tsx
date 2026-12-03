@@ -32,6 +32,20 @@ export default function SuperadminPage() {
     }
   };
 
+  // Custom tier: modules switched on for one company (e.g. the payments checklist)
+  const handleTogglePayments = async (companyId: string, on: boolean) => {
+    setIsUpdating(companyId);
+    try {
+      const company = companies.find(c => c.id === companyId);
+      const features = { ...(company?.features || {}), payments: on };
+      await updateCompany(companyId, { features });
+      setCompanies(prev => prev.map(c => c.id === companyId ? { ...c, features } : c));
+    } catch (err: any) {
+      setError("Failed to change the payments module: " + err.message);
+    }
+    setIsUpdating(null);
+  };
+
   const handleSetLifetime = async (companyId: string) => {
     setConfirmConfig({
       isOpen: true,
@@ -222,7 +236,16 @@ export default function SuperadminPage() {
                         </div>
                       </td>
                       <td className="px-6 py-4 text-right">
-                        <div className="flex items-center justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            onClick={() => handleTogglePayments(company.id!, !company.features?.payments)}
+                            disabled={isUpdating === company.id}
+                            className={`text-xs px-2 py-1 rounded font-medium disabled:opacity-50 transition-colors ${company.features?.payments ? 'bg-positive-600 text-white hover:bg-positive-700' : 'bg-ink-100 text-ink-600 hover:bg-ink-200 dark:bg-ink-800 dark:text-ink-300 opacity-0 group-hover:opacity-100'}`}
+                            title="Custom tier: payments checklist"
+                          >
+                            Payments {company.features?.payments ? 'on' : 'off'}
+                          </button>
+                          <span className="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
                           <button
                             onClick={() => handleExtendTrial(company.id!)}
                             disabled={isUpdating === company.id}
@@ -247,6 +270,7 @@ export default function SuperadminPage() {
                           >
                             Revoke
                           </button>
+                          </span>
                         </div>
                       </td>
                     </tr>
