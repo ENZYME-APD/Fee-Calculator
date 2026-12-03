@@ -317,6 +317,7 @@ export interface PaymentPayer {
   id: string;
   name: string;
   inCash: boolean; // paid from the company's own bank, so it counts against the forecast's cash
+  currency?: string; // the account's currency (default: the company's)
 }
 
 export interface PaymentSplit { payerId: string; amount: number }
@@ -325,7 +326,8 @@ export interface PaymentsSetup {
   payers: PaymentPayer[];
   defaultPayerId?: string;
   salarySplits?: Record<string, PaymentSplit[]>; // team member id -> fixed parts paid by other payers; the rest goes to the member's payer
-  payerOf?: Record<string, string>; // source key (salary:<memberId>, overhead:<itemId>, line:<outflowId>, commission:<name>) -> payer id
+  payerOf?: Record<string, string>; // source key (salary:<memberId>, overhead:<itemId>, line:<outflowId>, commission:<name>) -> payer id (last chosen)
+  rates?: Record<string, number>; // currency -> company currency per 1 unit (last used)
 }
 
 export interface PaymentLineState {
@@ -349,7 +351,11 @@ export interface PaymentManualItem {
 }
 
 export interface PaymentMonth {
-  bankCash?: number; // cash in the bank at the start of the month (all accounts that count)
+  bankCash?: number; // cash at the start of the month, when no accounts are set up (company currency)
+  balances?: Record<string, number>; // payer/account id -> balance at the start of the month, in the account's currency
+  rates?: Record<string, number>; // currency -> company currency per 1 unit, this month
+  payerOf?: Record<string, string>; // source key -> who pays it this month
+  splits?: Record<string, PaymentSplit[]>; // source key -> parts paid by other payers this month ([] = no split)
   states?: Record<string, PaymentLineState>;
   manual?: PaymentManualItem[];
   updatedAt?: number;

@@ -10,7 +10,7 @@ import { McpContext } from './auth';
 import { readEntries } from '@/lib/activityServer';
 import { pillShares } from '@/lib/forecast/collections';
 import { listChanges } from './changes';
-import { buildChecklist, countsInCash, monthCollections } from '@/lib/payments/checklist';
+import { buildChecklist, countsInCash, monthCollections, rateFor } from '@/lib/payments/checklist';
 
 // Read-only tools for the AI connection. Every query is scoped to the caller's company, and the
 // same visibility rules as the app apply: salaries, hourly rates, overheads and the cash-flow
@@ -392,7 +392,11 @@ export const TOOLS: ToolDef[] = [
       const sum = (list: typeof lines, f: (l: (typeof lines)[number]) => number) => round(list.reduce((t, l) => t + f(l), 0));
       const col = monthCollections(forecast, month);
       const pm = forecast.payments?.[month] || {};
-      const bank = pm.bankCash ?? (month === forecast.openingMonthKey ? forecast.startingBankBalance : undefined);
+      const baseCur = ctx.company.currency || 'USD';
+      const fromAccounts = payers.filter(p => p.inCash && pm.balances?.[p.id] !== undefined)
+        .map(p => (pm.balances![p.id]) * (rateFor(forecast, month, p.currency || baseCur, baseCur) ?? NaN));
+      const bank = fromAccounts.length && fromAccounts.every(Number.isFinite) ? round(fromAccounts.reduce((t, v) => t + v, 0))
+        : pm.bankCash ?? (month === forecast.openingMonthKey ? forecast.startingBankBalance : undefined);
       const now = bank !== undefined ? round(bank + col.received - sum(inCash, l => l.paidAmount)) : null;
       return {
         month,
@@ -404,7 +408,18 @@ export const TOOLS: ToolDef[] = [
         still_to_pay: sum(lines, l => l.remaining),
         cash_now: now,
         cash_end_of_month: now !== null ? round(now + col.expected - sum(inCash, l => l.remaining)) : null,
-        by_payer: payers.map(p => ({ payer: p.name, company_cash: p.inCash, paid: sum(lines.filter(l => l.payerId === p.id), l => l.paidAmount), still_to_pay: sum(lines.filter(l => l.payerId === p.id), l => l.remaining) })),
+        by_payer: payers.map(p => {
+          const cur = p.currency || ctx.company.currency || 'USD';
+          const rate = rateFor(forecast, month, cur, ctx.company.currency || 'USD');
+          const paid = sum(lines.filter(l => l.payerId === p.id), l => l.paidAmount);
+          const left = sum(lines.filter(l => l.payerId === p.id), l => l.remaining);
+          const start = pm.balances?.[p.id];
+          return {
+            payer: p.name, currency: cur, company_cash: p.inCash, rate_to_company_currency: rate ?? null,
+            balance_at_start: start ?? null, paid, still_to_pay: left,
+            balance_left_after_paying: start !== undefined && rate ? round(start - (paid + left) / rate) : null,
+          };
+        }),
         sections: sections.map(s => ({
           section: s.title,
           lines: s.lines.map(l => ({

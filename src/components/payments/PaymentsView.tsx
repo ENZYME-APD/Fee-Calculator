@@ -2,7 +2,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
-  ChevronLeft, ChevronRight, CheckCircle2, Circle, Plus, Trash2, ArrowRightCircle, Wallet, Settings2, RefreshCw, Lock, X,
+  ChevronLeft, ChevronRight, CheckCircle2, Circle, Plus, Trash2, ArrowRightCircle, Wallet, Settings2, RefreshCw, Lock, X, Split, Landmark,
 } from 'lucide-react';
 import { useAuth, useAppSettings } from '@/lib/auth/AuthContext';
 import {
@@ -10,10 +10,10 @@ import {
   subscribeForecastProfile, subscribeRemoteChanges, updateForecastLines,
 } from '@/lib/firebase/db';
 import {
-  ForecastProfile, OverheadsProfile, PaymentLineState, PaymentMonth, PaymentsSetup, TeamCategory, TeamMember,
+  ForecastProfile, OverheadsProfile, PaymentLineState, PaymentMonth, PaymentSplit, PaymentsSetup, TeamCategory, TeamMember,
 } from '@/lib/firebase/schema';
 import {
-  FIXED, OTHER, PaymentLine, SALARIES, buildChecklist, countsInCash, monthCollections, monthLabel, nextMonth,
+  FIXED, OTHER, PaymentLine, SALARIES, buildChecklist, countsInCash, monthCollections, monthLabel, nextMonth, rateFor, splitsFor,
 } from '@/lib/payments/checklist';
 import { PrimaryButton, SecondaryButton, fieldClass } from '@/components/ui/Button';
 import { PayersModal } from './PayersModal';
@@ -29,7 +29,8 @@ const mergeState = (old: PaymentLineState | undefined, patch: Partial<PaymentLin
 /** Monthly checklist of what the company has to pay, against the cash it has (custom tier). */
 export function PaymentsView() {
   const { user, dbUser, dbCompany, loading: authLoading } = useAuth();
-  const { formatCurrency } = useAppSettings();
+  const { formatCurrency, baseCurrencyCode } = useAppSettings();
+  const base = baseCurrencyCode || dbCompany?.currency || 'USD';
   const isAdmin = dbUser?.role === 'admin' || !!user?.email?.toLowerCase().endsWith('@weareenzyme.com');
   const enabled = !!dbCompany?.features?.payments;
 
@@ -42,6 +43,8 @@ export function PaymentsView() {
   const [error, setError] = useState('');
   const [payersOpen, setPayersOpen] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [splitting, setSplitting] = useState<PaymentLine | null>(null);
+  const [fetchingRates, setFetchingRates] = useState(false);
 
   const loadSources = useRef(async () => {});
   loadSources.current = async () => {
@@ -183,8 +186,45 @@ export function PaymentsView() {
     } else if (l.paid) {
       setStates({ [l.key]: { payerId } });
     } else if (l.sourceKey) {
+      // This month's choice; later months start from it too
+      writeMonth(month, p => ({ ...p, payerOf: { ...(p.payerOf || {}), [l.sourceKey!]: payerId } }));
       writeSetup({ ...setup, payerOf: { ...(setup.payerOf || {}), [l.sourceKey]: payerId } });
     }
+  };
+
+  const saveSplit = (sourceKey: string, parts: PaymentSplit[]) =>
+    writeMonth(month, p => ({ ...p, splits: { ...(p.splits || {}), [sourceKey]: parts } }));
+
+  // Account balances (in their own currency) and exchange rates
+  const rateOf = (currency?: string) => rateFor(forecast, month, currency || base, base);
+  const setBalance = (payerId: string, value: number | undefined) =>
+    writeMonth(month, p => {
+      const balances = { ...(p.balances || {}) };
+      if (value === undefined) delete balances[payerId]; else balances[payerId] = value;
+      return { ...p, balances };
+    });
+  const setRate = (currency: string, value: number) => {
+    if (!(value > 0)) return;
+    writeMonth(month, p => ({ ...p, rates: { ...(p.rates || {}), [currency]: value } }));
+    writeSetup({ ...setup, rates: { ...(setup.rates || {}), [currency]: value } });
+  };
+  const fetchRates = async () => {
+    const wanted = [...new Set(payers.map(p => p.currency || base).filter(c => c !== base))];
+    if (!wanted.length) return;
+    setFetchingRates(true);
+    try {
+      // European Central Bank reference rates (free, no key)
+      const res = await fetch(`https://api.frankfurter.dev/v1/latest?base=${base}&symbols=${wanted.join(',')}`);
+      if (!res.ok) throw new Error(String(res.status));
+      const json = await res.json() as { rates: Record<string, number> };
+      const rates: Record<string, number> = {};
+      Object.entries(json.rates || {}).forEach(([c, perBase]) => { if (perBase > 0) rates[c] = Math.round((1 / perBase) * 1e6) / 1e6; });
+      writeMonth(month, p => ({ ...p, rates: { ...(p.rates || {}), ...rates } }));
+      writeSetup({ ...setup, rates: { ...(setup.rates || {}), ...rates } });
+      const missing = wanted.filter(c => !rates[c]);
+      if (missing.length) setError(`No rate found for ${missing.join(', ')}. Type it in.`);
+    } catch (e) { console.error(e); setError('Could not get the rates. Type them in.'); }
+    setFetchingRates(false);
   };
 
   // What's left unpaid goes to next month: forecast expenses move there (the paid part stays,
@@ -227,7 +267,23 @@ export function PaymentsView() {
   // ---------- totals ----------
   const collections = monthCollections(forecast, month);
   const openingCash = month === forecast?.openingMonthKey ? forecast?.startingBankBalance : undefined;
-  const bankCash = pm.bankCash ?? openingCash;
+  // Accounts: balance in their currency, converted at the month's rate
+  const accounts = payers.map(p => {
+    const currency = p.currency || base;
+    const rate = rateOf(currency);
+    const toNative = (n: number) => (rate ? r2(n / rate) : undefined);
+    const mine = lines.filter(l => l.payerId === p.id);
+    const paid = r2(mine.reduce((t, l) => t + l.paidAmount, 0));
+    const pending = r2(mine.reduce((t, l) => t + l.remaining, 0));
+    const start = pm.balances?.[p.id];
+    const startBase = start !== undefined && rate ? r2(start * rate) : undefined;
+    const endNative = start !== undefined && rate ? r2(start - toNative(paid)! - toNative(pending)!) : undefined;
+    return { payer: p, currency, rate, start, startBase, paid, pending, paidNative: toNative(paid), pendingNative: toNative(pending), endNative };
+  });
+  const withBalances = accounts.filter(a => a.payer.inCash && a.start !== undefined);
+  const balancesTotal = withBalances.length ? r2(withBalances.reduce((t, a) => t + (a.startBase ?? 0), 0)) : undefined;
+  const missingRates = [...new Set(accounts.filter(a => a.start !== undefined && !a.rate).map(a => a.currency))];
+  const bankCash = balancesTotal ?? pm.bankCash ?? openingCash;
   const inCash = (l: PaymentLine) => countsInCash(payers, l.payerId);
   const sum = (list: PaymentLine[], f: (l: PaymentLine) => number) => r2(list.reduce((s, l) => s + f(l), 0));
   const paidCash = sum(lines.filter(inCash), l => l.paidAmount);
@@ -237,8 +293,6 @@ export function PaymentsView() {
   const cashNow = bankCash !== undefined ? r2(bankCash + collections.received - paidCash) : undefined;
   const cashEnd = cashNow !== undefined ? r2(cashNow + collections.expected - pendingCash) : undefined;
   const unpaidCount = lines.filter(l => l.remaining > 0).length;
-  const byPayer = payers.map(p => ({ payer: p, paid: sum(lines.filter(l => l.payerId === p.id), l => l.paidAmount), pending: sum(lines.filter(l => l.payerId === p.id), l => l.remaining) }))
-    .filter(x => x.paid || x.pending);
 
   // ---------- render ----------
   if (authLoading || (enabled && isAdmin && loading)) {
@@ -281,7 +335,7 @@ export function PaymentsView() {
               <button onClick={() => setMonth(nextMonth(month))} className="p-2 text-ink-500 hover:text-ink-800 dark:hover:text-ink-200" aria-label="Next month"><ChevronRight size={16} /></button>
             </div>
             {month !== thisMonth() && <button onClick={() => setMonth(thisMonth())} className="text-xs font-semibold text-accent-700 dark:text-accent-400 hover:underline">This month</button>}
-            <SecondaryButton onClick={() => setPayersOpen(true)} className="flex items-center gap-1.5"><Settings2 size={14} /> Payers</SecondaryButton>
+            <SecondaryButton onClick={() => setPayersOpen(true)} className="flex items-center gap-1.5"><Settings2 size={14} /> Accounts</SecondaryButton>
           </div>
         </div>
 
@@ -292,8 +346,8 @@ export function PaymentsView() {
         )}
         {!payers.length && (
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-info-50 dark:bg-info-950/30 border border-info-200 dark:border-info-900 text-sm text-info-800 dark:text-info-200">
-            Add who pays (e.g. each company&apos;s bank, or a partner&apos;s own company) to split salaries and see what each one still owes.
-            <button onClick={() => setPayersOpen(true)} className="font-semibold hover:underline">Set up payers</button>
+            Add your bank accounts (each in its currency) and other payers, such as a partner&apos;s own company, to enter balances and choose who pays each line.
+            <button onClick={() => setPayersOpen(true)} className="font-semibold hover:underline">Set up accounts</button>
           </div>
         )}
 
@@ -301,6 +355,12 @@ export function PaymentsView() {
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="p-4 rounded-2xl bg-white dark:bg-ink-900 border border-ink-200 dark:border-ink-800">
             <label className="text-xs font-medium text-ink-500 dark:text-ink-400" htmlFor="bank-cash">Bank cash at the start of {monthLabel(month)}</label>
+            {balancesTotal !== undefined ? (
+              <>
+                <p className="mt-1 text-xl font-bold text-ink-900 dark:text-ink-100 tabular-nums">{money(balancesTotal)}</p>
+                <p className="text-[11px] text-ink-500 dark:text-ink-400 mt-1">{missingRates.length ? `Missing a rate for ${missingRates.join(', ')}` : `Sum of ${withBalances.length} account${withBalances.length === 1 ? '' : 's'} in ${base}`}</p>
+              </>
+            ) : (<>
             <input
               id="bank-cash"
               key={`${month}_${pm.bankCash ?? ''}`}
@@ -310,7 +370,8 @@ export function PaymentsView() {
               onBlur={e => { const v = e.currentTarget.value.trim() === '' ? undefined : parseAmount(e.currentTarget.value); if (v === undefined || Number.isFinite(v)) writeMonth(month, p => ({ ...p, bankCash: v })); }}
               className="mt-1 w-full bg-transparent text-xl font-bold text-ink-900 dark:text-ink-100 tabular-nums outline-none border-b border-dashed border-ink-300 dark:border-ink-700 focus:border-accent-500"
             />
-            <p className="text-[11px] text-ink-500 dark:text-ink-400 mt-1">{pm.bankCash === undefined && openingCash !== undefined ? 'From the forecast’s opening bank cash' : 'Accounts that count as company cash'}</p>
+            <p className="text-[11px] text-ink-500 dark:text-ink-400 mt-1">{pm.bankCash === undefined && openingCash !== undefined ? 'From the forecast’s opening bank cash' : payers.length ? 'Or enter each account’s balance below' : 'Accounts that count as company cash'}</p>
+            </>)}
           </div>
           <div className="p-4 rounded-2xl bg-white dark:bg-ink-900 border border-ink-200 dark:border-ink-800">
             <p className="text-xs font-medium text-ink-500 dark:text-ink-400">Cash now</p>
@@ -331,16 +392,73 @@ export function PaymentsView() {
           </div>
         </div>
 
-        {byPayer.length > 0 && (
-          <div className="flex flex-wrap gap-2">
-            {byPayer.map(({ payer, paid, pending }) => (
-              <div key={payer.id} className="px-3 py-1.5 rounded-xl bg-white dark:bg-ink-900 border border-ink-200 dark:border-ink-800 text-xs">
-                <span className="font-semibold text-ink-800 dark:text-ink-200">{payer.name}</span>
-                {!payer.inCash && <span className="ml-1 text-ink-500 dark:text-ink-400">(outside company cash)</span>}
-                <span className="ml-2 text-ink-500 dark:text-ink-400">paid {money(paid)}</span>
-                <span className="ml-2 font-semibold text-negative-600 dark:text-negative-400">to pay {money(pending)}</span>
-              </div>
-            ))}
+        {accounts.length > 0 && (
+          <div className="rounded-2xl bg-white dark:bg-ink-900 border border-ink-200 dark:border-ink-800 overflow-hidden">
+            <div className="flex items-center justify-between gap-3 px-4 py-2.5 bg-ink-50 dark:bg-ink-950/50 border-b border-ink-200 dark:border-ink-800">
+              <h3 className="text-sm font-bold text-ink-800 dark:text-ink-200 flex items-center gap-2"><Landmark size={14} /> Accounts</h3>
+              {accounts.some(a => a.currency !== base) && (
+                <button onClick={fetchRates} disabled={fetchingRates} className="text-xs font-semibold text-accent-700 dark:text-accent-400 hover:underline disabled:opacity-50" title="European Central Bank reference rates">
+                  {fetchingRates ? 'Getting rates…' : 'Get today’s rates'}
+                </button>
+              )}
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-xs text-ink-500 dark:text-ink-400 text-right">
+                    <th className="text-left font-medium px-4 py-2">Account</th>
+                    <th className="font-medium px-3 py-2">Rate ({base} per 1)</th>
+                    <th className="font-medium px-3 py-2">Balance at start</th>
+                    <th className="font-medium px-3 py-2">Paid</th>
+                    <th className="font-medium px-3 py-2">To pay</th>
+                    <th className="font-medium px-4 py-2">Left after paying</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-ink-100 dark:divide-ink-800">
+                  {accounts.map(a => {
+                    const nat = (n?: number) => (n === undefined ? '–' : `${a.currency} ${n.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`);
+                    return (
+                      <tr key={a.payer.id} className="text-right tabular-nums">
+                        <td className="text-left px-4 py-2">
+                          <span className="font-semibold text-ink-800 dark:text-ink-100">{a.payer.name}</span>
+                          <span className="ml-1.5 text-xs text-ink-500 dark:text-ink-400">{a.currency}{!a.payer.inCash ? ' · outside company cash' : ''}</span>
+                        </td>
+                        <td className="px-3 py-2">
+                          {a.currency === base ? <span className="text-ink-400">–</span> : (
+                            <input
+                              key={`${month}_${a.currency}_${a.rate ?? ''}`}
+                              defaultValue={a.rate ?? ''}
+                              placeholder="Rate"
+                              inputMode="decimal"
+                              onBlur={e => { const v = parseFloat(e.currentTarget.value.replace(',', '.')); if (v > 0 && v !== a.rate) setRate(a.currency, v); }}
+                              className={`${fieldClass} py-1 text-xs text-right w-24 ${!a.rate ? 'border-warning-400' : ''}`}
+                              aria-label={`${base} per 1 ${a.currency}`}
+                            />
+                          )}
+                        </td>
+                        <td className="px-3 py-2">
+                          <input
+                            key={`${month}_${a.payer.id}_${a.start ?? ''}`}
+                            defaultValue={a.start ?? ''}
+                            placeholder={a.currency}
+                            inputMode="decimal"
+                            onBlur={e => { const t = e.currentTarget.value.trim(); const v = t === '' ? undefined : parseAmount(t); if (v === undefined || Number.isFinite(v)) { if (v !== a.start) setBalance(a.payer.id, v); } }}
+                            className={`${fieldClass} py-1 text-xs text-right w-32`}
+                            aria-label={`${a.payer.name} balance at the start of the month`}
+                          />
+                        </td>
+                        <td className="px-3 py-2 text-ink-600 dark:text-ink-300">{a.paid ? nat(a.paidNative) : ''}</td>
+                        <td className="px-3 py-2 font-semibold text-negative-600 dark:text-negative-400">{a.pending ? nat(a.pendingNative) : ''}</td>
+                        <td className={`px-4 py-2 font-bold ${a.endNative !== undefined && a.endNative < 0 ? 'text-negative-700 dark:text-negative-300' : 'text-ink-800 dark:text-ink-100'}`}>
+                          {a.endNative !== undefined ? nat(a.endNative) : ''}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <p className="px-4 py-2 text-[11px] text-ink-500 dark:text-ink-400 border-t border-ink-100 dark:border-ink-800">Each account&apos;s payments are converted from {base} at its rate. &quot;Left after paying&quot; leaves out collections, which aren&apos;t assigned to an account; they are in the end-of-month cash above. Change who pays a line in the checklist to balance the accounts.</p>
           </div>
         )}
 
@@ -396,6 +514,7 @@ export function PaymentsView() {
                     onMove={() => moveToNext([l])}
                     onUndoMove={() => undoMove(l)}
                     onDelete={() => deleteManual(l)}
+                    onSplit={payers.length > 1 && (l.splittable || l.payerFixed) ? () => setSplitting(l) : undefined}
                     nextLabel={monthLabel(nextMonth(month))}
                   />
                 ))}
@@ -409,11 +528,24 @@ export function PaymentsView() {
         </p>
       </div>
 
+      {splitting && splitting.sourceKey && (
+        <SplitModal
+          line={splitting}
+          total={(() => { const sk = splitting.sourceKey!; return r2(lines.filter(x => x.sourceKey === sk).reduce((t, x) => t + x.amount, 0)); })()}
+          parts={splitsFor(forecast, month, splitting.sourceKey)}
+          mainPayerId={lines.find(x => x.key === splitting.sourceKey)?.payerId}
+          payers={payers}
+          money={money}
+          monthName={monthLabel(month)}
+          onClose={() => setSplitting(null)}
+          onSave={parts => { saveSplit(splitting.sourceKey!, parts); setSplitting(null); }}
+        />
+      )}
+
       <PayersModal
         isOpen={payersOpen}
         setup={setup}
-        members={members.filter(m => { const ext = new Set(categories.filter(c => c.type === 'external').map(c => c.id)); return (!m.category || !ext.has(m.category)) && (m.salary || 0) > 0; })}
-        money={money}
+        baseCurrency={base}
         onClose={() => setPayersOpen(false)}
         onSave={next => { writeSetup(next); setPayersOpen(false); }}
       />
@@ -421,7 +553,7 @@ export function PaymentsView() {
   );
 }
 
-function PaymentRow({ line: l, payers, money, onToggle, onPartial, onAmount, onPayer, onMove, onUndoMove, onDelete, nextLabel }: {
+function PaymentRow({ line: l, payers, money, onToggle, onPartial, onAmount, onPayer, onMove, onUndoMove, onDelete, onSplit, nextLabel }: {
   line: PaymentLine;
   payers: PaymentsSetup['payers'];
   money: (n: number) => string;
@@ -432,6 +564,7 @@ function PaymentRow({ line: l, payers, money, onToggle, onPartial, onAmount, onP
   onMove: () => void;
   onUndoMove: () => void;
   onDelete: () => void;
+  onSplit?: () => void;
   nextLabel: string;
 }) {
   const [editingAmount, setEditingAmount] = useState(false);
@@ -439,7 +572,7 @@ function PaymentRow({ line: l, payers, money, onToggle, onPartial, onAmount, onP
   const canEditAmount = l.kind === 'salary' || l.kind === 'overhead' || l.kind === 'manual';
   const moved = !!l.movedTo;
   return (
-    <div className={`grid grid-cols-[28px_minmax(0,1fr)_150px_120px_120px_72px] items-center gap-3 px-4 py-2.5 group ${l.paid || moved ? 'bg-ink-50/40 dark:bg-ink-950/20' : ''}`}>
+    <div className={`grid grid-cols-[28px_minmax(0,1fr)_150px_120px_120px_84px] items-center gap-3 px-4 py-2.5 group ${l.paid || moved ? 'bg-ink-50/40 dark:bg-ink-950/20' : ''}`}>
       <button
         onClick={onToggle}
         disabled={moved}
@@ -462,7 +595,7 @@ function PaymentRow({ line: l, payers, money, onToggle, onPartial, onAmount, onP
           value={l.payerId || ''}
           onChange={e => onPayer(e.target.value)}
           disabled={l.payerFixed}
-          title={l.payerFixed ? 'Part of a salary split: change it in Payers' : l.kind === 'manual' || l.paid ? 'Who paid' : 'Who pays (kept for the coming months)'}
+          title={l.payerFixed ? 'Part of a split: change it with the split button' : l.kind === 'manual' || l.paid ? 'Who paid' : 'Who pays this month (later months start from it)'}
           className={`${fieldClass} py-1 text-xs disabled:opacity-70`}
           aria-label="Payer"
         >
@@ -514,6 +647,11 @@ function PaymentRow({ line: l, payers, money, onToggle, onPartial, onAmount, onP
       </div>
 
       <div className="flex items-center justify-end gap-1">
+        {onSplit && !l.paid && (
+          <button onClick={onSplit} title="Split between payers this month" aria-label="Split between payers" className={`p-1 rounded-md hover:text-accent-700 dark:hover:text-accent-400 hover:bg-ink-100 dark:hover:bg-ink-800 ${l.payerFixed ? 'text-accent-600 dark:text-accent-400' : 'text-ink-400 opacity-0 group-hover:opacity-100 focus-visible:opacity-100'}`}>
+            <Split size={14} />
+          </button>
+        )}
         {!l.paid && !moved && (
           <button onClick={onMove} title={`Move what is unpaid to ${nextLabel}`} aria-label={`Move to ${nextLabel}`} className="p-1 rounded-md text-ink-400 hover:text-accent-700 dark:hover:text-accent-400 hover:bg-ink-100 dark:hover:bg-ink-800 opacity-0 group-hover:opacity-100 focus-visible:opacity-100">
             <ArrowRightCircle size={15} />
@@ -572,5 +710,61 @@ function AddPaymentForm({ sections, payers, defaultPayerId, onAdd, onCancel }: {
         <PrimaryButton type="submit" disabled={!name.trim() || !(value > 0)}><Wallet size={14} className="inline mr-1" />Add</PrimaryButton>
       </div>
     </form>
+  );
+}
+
+function SplitModal({ line, total, parts: initial, mainPayerId, payers, money, monthName, onSave, onClose }: {
+  line: PaymentLine;
+  total: number;
+  parts: PaymentSplit[];
+  mainPayerId?: string;
+  payers: PaymentsSetup['payers'];
+  money: (n: number) => string;
+  monthName: string;
+  onSave: (parts: PaymentSplit[]) => void;
+  onClose: () => void;
+}) {
+  const [parts, setParts] = useState<PaymentSplit[]>(initial.map(p => ({ ...p })));
+  const rest = r2(total - parts.reduce((t, p) => t + (p.amount || 0), 0));
+  const mainName = payers.find(p => p.id === mainPayerId)?.name || 'its payer';
+  return (
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-ink-900/50 backdrop-blur-sm p-4" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="bg-white dark:bg-ink-900 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden">
+        <div className="px-5 py-4 border-b border-ink-100 dark:border-ink-800">
+          <h2 className="text-base font-bold text-ink-900 dark:text-ink-100">Split {line.name}</h2>
+          <p className="text-xs text-ink-500 dark:text-ink-400">{monthName} · {money(total)} in total. Later months start from this split.</p>
+        </div>
+        <div className="p-5 space-y-2">
+          {parts.map((p, i) => (
+            <div key={i} className="flex items-center gap-2">
+              <select value={p.payerId} onChange={e => setParts(prev => prev.map((x, j) => (j === i ? { ...x, payerId: e.target.value } : x)))} className={`${fieldClass} flex-1 py-1.5 text-sm`}>
+                {payers.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}
+              </select>
+              <input
+                defaultValue={p.amount || ''}
+                inputMode="decimal"
+                placeholder="Amount"
+                onChange={e => { const v = parseAmount(e.target.value); setParts(prev => prev.map((x, j) => (j === i ? { ...x, amount: Number.isFinite(v) ? v : 0 } : x))); }}
+                className={`${fieldClass} w-32 py-1.5 text-sm text-right`}
+              />
+              <button onClick={() => setParts(prev => prev.filter((_, j) => j !== i))} className="p-1.5 text-ink-400 hover:text-negative-600" aria-label="Remove part"><Trash2 size={14} /></button>
+            </div>
+          ))}
+          <button
+            onClick={() => setParts(prev => [...prev, { payerId: payers.find(x => x.id !== mainPayerId)?.id || payers[0].id, amount: 0 }])}
+            className="flex items-center gap-1 text-sm font-semibold text-accent-700 dark:text-accent-400 hover:underline"
+          >
+            <Plus size={14} /> Part paid by another payer
+          </button>
+          <p className={`text-xs pt-2 ${rest < 0 ? 'text-negative-600 dark:text-negative-400 font-semibold' : 'text-ink-500 dark:text-ink-400'}`}>
+            {rest < 0 ? `The parts exceed the total by ${money(-rest)}.` : `The rest, ${money(rest)}, is paid by ${mainName} (change it in the checklist).`}
+          </p>
+        </div>
+        <div className="px-5 py-4 border-t border-ink-100 dark:border-ink-800 flex justify-end gap-2">
+          <SecondaryButton onClick={onClose}>Cancel</SecondaryButton>
+          <PrimaryButton disabled={rest < 0} onClick={() => onSave(parts.filter(p => p.amount > 0))}>Save</PrimaryButton>
+        </div>
+      </div>
+    </div>
   );
 }

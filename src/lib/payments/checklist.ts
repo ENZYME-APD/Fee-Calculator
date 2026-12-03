@@ -1,5 +1,5 @@
 import {
-  ForecastProfile, OverheadsProfile, PaymentLineState, PaymentMonth, PaymentPayer, PaymentsSetup, TeamCategory, TeamMember,
+  ForecastProfile, OverheadsProfile, PaymentLineState, PaymentMonth, PaymentPayer, PaymentSplit, TeamCategory, TeamMember,
 } from '@/lib/firebase/schema';
 import { pillShares } from '@/lib/forecast/collections';
 
@@ -20,7 +20,8 @@ export interface PaymentLine {
   calculated: number; // amount from the source
   amount: number; // this month's amount (calculated, or changed by hand)
   payerId?: string;
-  payerFixed?: boolean; // part of a salary split: its payer is set in Payers
+  payerFixed?: boolean; // a part of a split: its payer is set in the split
+  splittable?: boolean; // salary or fixed cost: can be split between payers this month
   paid: boolean;
   paidAmount: number; // paid so far (all of it when paid)
   remaining: number; // still to pay this month (0 when paid or moved)
@@ -55,12 +56,40 @@ export function monthLabel(m: string) {
   return new Date(Date.UTC(y, mo - 1, 1)).toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' });
 }
 
-export function resolvePayer(setup: PaymentsSetup | undefined, sourceKey?: string, chosen?: string): string | undefined {
+/** The latest value at or before this month (months are YYYY-MM, so they sort as text). */
+export function lookback<T>(forecast: ForecastProfile | null, month: string, pick: (m: PaymentMonth) => T | undefined): T | undefined {
+  const months = Object.keys(forecast?.payments || {}).filter(m => m <= month).sort().reverse();
+  for (const m of months) { const v = pick(forecast!.payments![m]); if (v !== undefined) return v; }
+  return undefined;
+}
+
+/** Who pays: chosen when paid, else this month's choice, else the last choice, else the default. */
+export function resolvePayer(forecast: ForecastProfile | null, month: string, sourceKey?: string, chosen?: string): string | undefined {
+  const setup = forecast?.paymentsSetup;
   const payers = setup?.payers || [];
   const exists = (id?: string) => !!id && payers.some(p => p.id === id);
   if (exists(chosen)) return chosen;
-  if (sourceKey && exists(setup?.payerOf?.[sourceKey])) return setup!.payerOf![sourceKey];
+  if (sourceKey) {
+    const fromMonths = lookback(forecast, month, m => (exists(m.payerOf?.[sourceKey]) ? m.payerOf![sourceKey] : undefined));
+    if (fromMonths) return fromMonths;
+    if (exists(setup?.payerOf?.[sourceKey])) return setup!.payerOf![sourceKey];
+  }
   return exists(setup?.defaultPayerId) ? setup!.defaultPayerId : payers[0]?.id;
+}
+
+/** Parts of a salary or fixed cost paid by other payers this month (else as in the last month that had them). */
+export function splitsFor(forecast: ForecastProfile | null, month: string, sourceKey: string): PaymentSplit[] {
+  const setup = forecast?.paymentsSetup;
+  const ids = new Set((setup?.payers || []).map(p => p.id));
+  const list = lookback(forecast, month, m => m.splits?.[sourceKey])
+    ?? (sourceKey.startsWith('salary:') ? setup?.salarySplits?.[sourceKey.slice(7)] : undefined) ?? [];
+  return list.filter(s => s.amount > 0 && ids.has(s.payerId));
+}
+
+/** Company currency per 1 unit: this month's rate, else the last one used. */
+export function rateFor(forecast: ForecastProfile | null, month: string, currency: string, base: string): number | undefined {
+  if (!currency || currency === base) return 1;
+  return lookback(forecast, month, m => m.rates?.[currency]) ?? forecast?.paymentsSetup?.rates?.[currency];
 }
 
 /** Does this payer pay from the company's own bank? (No payers set up: everything does.) */
@@ -74,7 +103,6 @@ export function buildChecklist(args: {
   forecast: ForecastProfile | null;
 }): PaymentSection[] {
   const { month, members, categories, overheads, forecast } = args;
-  const setup = forecast?.paymentsSetup;
   const pm: PaymentMonth = forecast?.payments?.[month] || {};
   const states = pm.states || {};
   const sections = new Map<string, PaymentLine[]>();
@@ -87,32 +115,32 @@ export function buildChecklist(args: {
     const remaining = paid || movedTo ? 0 : r2(amount - paidAmount);
     const { paidFlag: _ignored, ...rest } = l;
     void _ignored;
-    const line: PaymentLine = { ...rest, amount, paid, paidAmount, remaining, movedTo, state, payerId: l.payerFixed ? l.payerId : l.manualId ? resolvePayer(setup, undefined, l.payerId) : resolvePayer(setup, l.sourceKey, paid ? state.payerId : undefined) };
+    const line: PaymentLine = { ...rest, amount, paid, paidAmount, remaining, movedTo, state, payerId: l.payerFixed ? l.payerId : l.manualId ? resolvePayer(forecast, month, undefined, l.payerId) : resolvePayer(forecast, month, l.sourceKey, paid ? state.payerId : undefined) };
     if (!amount && !paid && !l.manualId) return; // nothing to pay this month
     if (!sections.has(l.section)) sections.set(l.section, []);
     sections.get(l.section)!.push(line);
   };
 
-  // Salaries: internal team, split between payers where set up
+  // A salary or fixed cost: parts paid by other payers this month, the rest by its own payer.
+  // A changed amount this month (state.amount on the main line) is the total before the parts.
+  const addSplit = (sk: string, kind: PaymentKind, section: string, name: string, detail: string | undefined, total: number) => {
+    const parts = splitsFor(forecast, month, sk);
+    parts.forEach(s => add({ key: `${sk}:${s.payerId}`, kind, section, name, detail, calculated: s.amount, payerId: s.payerId, payerFixed: true, sourceKey: sk }));
+    const rest = r2(total - parts.reduce((t, x) => t + x.amount, 0));
+    if (rest > 0 || !parts.length) add({ key: sk, sourceKey: sk, kind, section, name, detail, calculated: Math.max(0, rest), splittable: true });
+  };
+
+  // Salaries: internal team
   const external = new Set(categories.filter(c => c.type === 'external').map(c => c.id));
   members
     .filter(m => (!m.category || !external.has(m.category)) && (m.salary || 0) > 0)
     .sort((a, b) => a.name.localeCompare(b.name))
-    .forEach(m => {
-      const splits = (setup?.salarySplits?.[m.id!] || []).filter(s => s.amount > 0 && setup?.payers.some(p => p.id === s.payerId));
-      const splitTotal = splits.reduce((s, x) => s + x.amount, 0);
-      splits.forEach(s => add({
-        key: `salary:${m.id}:${s.payerId}`, kind: 'salary', section: SALARIES, name: m.name, detail: m.position,
-        calculated: s.amount, payerId: s.payerId, payerFixed: true,
-      }));
-      const rest = r2((m.salary || 0) - splitTotal);
-      if (rest > 0) add({ key: `salary:${m.id}`, sourceKey: `salary:${m.id}`, kind: 'salary', section: SALARIES, name: m.name, detail: m.position, calculated: rest });
-    });
+    .forEach(m => addSplit(`salary:${m.id}`, 'salary', SALARIES, m.name, m.position, m.salary || 0));
 
   // Fixed costs: active overhead items, a twelfth of their yearly cost
   (overheads?.categories || []).forEach(c => (c.items || []).forEach(i => {
     if (i.isActive === false || !(i.yearlyCost > 0)) return;
-    add({ key: `overhead:${i.id}`, sourceKey: `overhead:${i.id}`, kind: 'overhead', section: FIXED, name: i.name, detail: c.name, calculated: r2(i.yearlyCost / 12) });
+    addSplit(`overhead:${i.id}`, 'overhead', FIXED, i.name, c.name, r2(i.yearlyCost / 12));
   }));
 
   // Forecast outflow lines (not the running-costs line): expenses, else the repeating amount
