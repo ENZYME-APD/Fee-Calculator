@@ -61,8 +61,9 @@ service cloud.firestore {
 
     // Company finances (bank balance, debts, commissions): admins only, for reads too.
     // Written and read only by the server (AI access keys).
+    // companies and users have their own rules above; the catch-all must never add access to them.
     function isServerOnlyCollection(coll) {
-      return coll in ['mcpTokens', 'mcpChanges', 'oauthClients', 'oauthCodes', 'oauthGrants', 'aiSettings', 'activityLog'];
+      return coll in ['companies', 'users', 'mcpTokens', 'mcpChanges', 'oauthClients', 'oauthCodes', 'oauthGrants', 'aiSettings', 'activityLog'];
     }
 
     function isAdminOnlyCollection(coll) {
