@@ -25,6 +25,15 @@ service cloud.firestore {
         .hasOnly(['name', 'logoUrl', 'currency', 'areaUnit', 'proposal']);
     }
 
+    // The caller's company may use the app: an active or lifetime plan, or a trial that hasn't
+    // ended. Checked here, on the server side, so it can't be skipped by changing the browser code.
+    // A lapsed company can still read its own company and user documents (to pay in Billing).
+    function companyActive() {
+      let c = get(/databases/$(database)/documents/companies/$(getUserCompanyId())).data;
+      return c.subscriptionStatus in ['active', 'lifetime'] ||
+        (c.subscriptionStatus == 'trialing' && (!('trialEndsAt' in c) || c.trialEndsAt == null || c.trialEndsAt > request.time.toMillis()));
+    }
+
     // Admins can manage sensitive company configuration (salaries, overheads).
     function isAdmin() {
       return request.auth != null &&
@@ -44,19 +53,20 @@ service cloud.firestore {
     // update or delete these documents. Reads remain company-scoped below
     // (any team member can still read them today; restricting reads too would
     // require splitting these into public/private documents).
-    function isSensitiveCollection(path) {
+    // (These take the collection name: the catch-all below matches /{coll}/{rest=**}.)
+    function isSensitiveCollection(coll) {
       // invites: only admins may invite people (an invite carries the role it grants)
-      return path.split('/')[0] in ['teamMembers', 'overheadsProfile', 'invites'];
+      return coll in ['teamMembers', 'overheadsProfile', 'invites'];
     }
 
     // Company finances (bank balance, debts, commissions): admins only, for reads too.
     // Written and read only by the server (AI access keys).
-    function isServerOnlyCollection(path) {
-      return path.split('/')[0] in ['mcpTokens', 'mcpChanges', 'oauthClients', 'oauthCodes', 'oauthGrants', 'aiSettings', 'activityLog'];
+    function isServerOnlyCollection(coll) {
+      return coll in ['mcpTokens', 'mcpChanges', 'oauthClients', 'oauthCodes', 'oauthGrants', 'aiSettings', 'activityLog'];
     }
 
-    function isAdminOnlyCollection(path) {
-      return path.split('/')[0] == 'forecastProfile';
+    function isAdminOnlyCollection(coll) {
+      return coll == 'forecastProfile';
     }
 
     // Companies collection
@@ -97,20 +107,20 @@ service cloud.firestore {
     }
 
     // All other collections (strictly enforced by companyId)
-    match /{document=**} {
-      allow create: if request.auth != null && !isServerOnlyCollection(document) &&
-        (request.resource.data.companyId == getUserCompanyId() || isSuperadmin()) &&
-        (!isSensitiveCollection(document) || isAdmin()) &&
-        (!isAdminOnlyCollection(document) || isAdmin());
+    match /{coll}/{rest=**} {
+      allow create: if request.auth != null && !isServerOnlyCollection(coll) &&
+        ((request.resource.data.companyId == getUserCompanyId() && companyActive()) || isSuperadmin()) &&
+        (!isSensitiveCollection(coll) || isAdmin()) &&
+        (!isAdminOnlyCollection(coll) || isAdmin());
 
-      allow read: if request.auth != null && !isServerOnlyCollection(document) &&
-        (resource.data.companyId == getUserCompanyId() || isSuperadmin()) &&
-        (!isAdminOnlyCollection(document) || isAdmin());
+      allow read: if request.auth != null && !isServerOnlyCollection(coll) &&
+        ((resource.data.companyId == getUserCompanyId() && companyActive()) || isSuperadmin()) &&
+        (!isAdminOnlyCollection(coll) || isAdmin());
 
-      allow update, delete: if request.auth != null && !isServerOnlyCollection(document) &&
-        (resource.data.companyId == getUserCompanyId() || isSuperadmin()) &&
-        (!isSensitiveCollection(document) || isAdmin()) &&
-        (!isAdminOnlyCollection(document) || isAdmin());
+      allow update, delete: if request.auth != null && !isServerOnlyCollection(coll) &&
+        ((resource.data.companyId == getUserCompanyId() && companyActive()) || isSuperadmin()) &&
+        (!isSensitiveCollection(coll) || isAdmin()) &&
+        (!isAdminOnlyCollection(coll) || isAdmin());
     }
   }
 }

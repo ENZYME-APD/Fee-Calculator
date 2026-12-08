@@ -79,6 +79,11 @@ export async function POST(req: Request) {
   }
 
   if (mode === 'signup') {
+    // A new workspace needs a confirmed email address (Google sign-ins are confirmed already), so
+    // nobody can sign up with an address they don't own.
+    if (!decoded.email_verified && !existingUserDoc.exists) {
+      return NextResponse.json({ error: 'Please confirm your email address first: open the link we sent you.', code: 'email_not_verified' }, { status: 403 });
+    }
     if (existingUserDoc.exists) {
       // Already provisioned (e.g. re-submitted signup form) — return their existing assignment
       // rather than letting them re-provision themselves into a new company.

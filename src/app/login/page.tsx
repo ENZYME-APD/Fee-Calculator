@@ -1,6 +1,6 @@
 "use client";
 import React, { useState, Suspense } from 'react';
-import { signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, signInWithPopup, updateProfile } from 'firebase/auth';
+import { signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, signInWithPopup, updateProfile, sendEmailVerification, reload, signOut } from 'firebase/auth';
 import { auth, db, googleProvider } from '@/lib/firebase/config';
 import { doc, getDoc } from 'firebase/firestore';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -16,7 +16,7 @@ async function provision(
   firebaseUser: FirebaseUser,
   payload: { mode: 'signup'; companyName: string; displayName?: string } | { mode: 'invite'; token: string; displayName?: string }
 ): Promise<{ companyId: string; role: string }> {
-  const idToken = await firebaseUser.getIdToken();
+  const idToken = await firebaseUser.getIdToken(true); // fresh, so a just-confirmed email counts
   const res = await fetch('/api/auth/provision', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
@@ -26,6 +26,15 @@ async function provision(
   if (!res.ok) throw new Error(data.error || 'Failed to provision account');
   return data;
 }
+
+// A sign-up waiting for its email to be confirmed: the workspace is created once it is.
+const PENDING_KEY = 'pendingSignup';
+const readPending = (): { companyName?: string; displayName?: string } => {
+  try { return JSON.parse(localStorage.getItem(PENDING_KEY) || '{}'); } catch { return {}; }
+};
+const writePending = (v: { companyName?: string; displayName?: string } | null) => {
+  try { if (v) localStorage.setItem(PENDING_KEY, JSON.stringify(v)); else localStorage.removeItem(PENDING_KEY); } catch { /* storage unavailable */ }
+};
 
 function LoginContent() {
   const searchParams = useSearchParams();
@@ -45,6 +54,42 @@ function LoginContent() {
   const [resetSent, setResetSent] = useState(false);
   const router = useRouter();
   const [inviteData, setInviteData] = useState<InvitePreview | null>(null);
+  const [verifyEmail, setVerifyEmail] = useState<string | null>(null); // waiting for this address to be confirmed
+  const [notice, setNotice] = useState('');
+
+  const sendConfirmation = async (u: FirebaseUser) => {
+    await sendEmailVerification(u, { url: `${window.location.origin}/login?verify=1` });
+  };
+
+  // Creates the workspace once the email is confirmed
+  const finishSignup = async () => {
+    const u = auth.currentUser;
+    if (!u) { setVerifyEmail(null); setIsLogin(true); return; }
+    await reload(u);
+    if (!u.emailVerified) { setError('Not confirmed yet. Open the link in the email we sent you, then try again.'); return; }
+    const pending = readPending();
+    const cName = (pending.companyName || '').trim() || `${pending.displayName || u.displayName || 'My'} Workspace`;
+    const { companyId } = await provision(u, { mode: 'signup', companyName: cName, displayName: pending.displayName || u.displayName || undefined });
+    await bootstrapCompanyData(companyId, u.uid);
+    writePending(null);
+    router.push(nextPath);
+  };
+
+  // Coming back from the confirmation link in this browser: carry on
+  React.useEffect(() => {
+    if (searchParams.get('verify') !== '1') return;
+    auth.authStateReady().then(async () => {
+      const u = auth.currentUser;
+      if (!u) { setNotice('Email confirmed. Sign in to finish creating your workspace.'); return; }
+      const existing = await getDoc(doc(db, 'users', u.uid));
+      if (existing.exists()) { router.push(nextPath); return; }
+      setVerifyEmail(u.email);
+      setLoading(true);
+      try { await finishSignup(); } catch (err: any) { setError(err.message || 'Could not create the workspace.'); }
+      setLoading(false);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   React.useEffect(() => {
     if (inviteToken) {
@@ -71,7 +116,15 @@ function LoginContent() {
 
     try {
       if (isLogin) {
-        await signInWithEmailAndPassword(auth, email, password);
+        const cred = await signInWithEmailAndPassword(auth, email, password);
+        // Signed up but the workspace isn't created yet (email not confirmed when they left)
+        const existing = await getDoc(doc(db, 'users', cred.user.uid));
+        if (!existing.exists()) {
+          setVerifyEmail(cred.user.email);
+          if (cred.user.emailVerified) await finishSignup();
+          setLoading(false);
+          return;
+        }
         router.push(nextPath);
       } else {
         // Sign up
@@ -100,11 +153,12 @@ function LoginContent() {
 
           const userCred = await createUserWithEmailAndPassword(auth, email, password);
           await updateProfile(userCred.user, { displayName });
-
-          const { companyId } = await provision(userCred.user, { mode: 'signup', companyName, displayName });
-
-          // Bootstrap sample data
-          await bootstrapCompanyData(companyId, userCred.user.uid);
+          // The workspace is created once the email address is confirmed
+          writePending({ companyName, displayName });
+          await sendConfirmation(userCred.user);
+          setVerifyEmail(userCred.user.email);
+          setLoading(false);
+          return;
         }
         router.push(nextPath);
       }
@@ -161,6 +215,32 @@ function LoginContent() {
     }
     setLoading(false);
   };
+
+  if (verifyEmail) {
+    return (
+      <div className="min-h-screen w-full flex-1 flex items-center justify-center bg-ink-50 dark:bg-ink-950 p-4">
+        <div className="max-w-md w-full bg-white dark:bg-ink-900 rounded-3xl shadow-xl border border-ink-200 dark:border-ink-800 p-8 text-center space-y-4">
+          <div className="flex justify-center"><div className="bg-accent-600 p-3 rounded-2xl"><Building2 size={32} className="text-white" /></div></div>
+          <h2 className="text-2xl font-bold text-ink-900 dark:text-ink-50">Confirm your email</h2>
+          <p className="text-sm text-ink-600 dark:text-ink-400">We sent a link to <strong className="text-ink-900 dark:text-ink-100">{verifyEmail}</strong>. Open it to confirm the address; your workspace is created as soon as it is. Check your spam folder if it doesn&apos;t arrive.</p>
+          {error && <p className="text-sm text-negative-600 dark:text-negative-400">{error}</p>}
+          {notice && <p className="text-sm text-positive-700 dark:text-positive-400">{notice}</p>}
+          <button
+            type="button"
+            disabled={loading}
+            onClick={async () => { setError(''); setLoading(true); try { await finishSignup(); } catch (err: any) { setError(err.message || 'Could not create the workspace.'); } setLoading(false); }}
+            className="w-full py-3 rounded-xl font-bold text-white bg-accent-600 hover:bg-accent-700 disabled:opacity-60"
+          >
+            {loading ? 'Checking…' : 'I’ve confirmed it, continue'}
+          </button>
+          <div className="flex justify-center gap-4 text-sm">
+            <button type="button" onClick={async () => { setError(''); if (auth.currentUser) { try { await sendConfirmation(auth.currentUser); setNotice('Sent again.'); } catch (err: any) { setError(err.message || 'Could not send the email.'); } } }} className="font-semibold text-accent-700 dark:text-accent-400 hover:underline">Send the email again</button>
+            <button type="button" onClick={async () => { await signOut(auth); writePending(null); setVerifyEmail(null); setNotice(''); setError(''); }} className="font-semibold text-ink-500 dark:text-ink-400 hover:underline">Use another email</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen w-full flex-1 flex items-center justify-center bg-ink-50 dark:bg-ink-950 p-4">
