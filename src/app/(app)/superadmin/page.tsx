@@ -67,6 +67,28 @@ export default function SuperadminPage() {
     });
   };
 
+  // Deletes the company, all its data, its users and their sign-in accounts (server side)
+  const handleDelete = async (companyId: string) => {
+    const company = companies.find(c => c.id === companyId);
+    const people = users.filter(u => u.companyId === companyId).map(u => u.email).join(', ') || 'no users';
+    const typed = window.prompt(`Delete "${company?.name}" with all its data and users (${people})? This can't be undone.\n\nType the company name to confirm:`);
+    if (typed === null) return;
+    if (typed.trim() !== (company?.name || '').trim()) { setError('The name didn\'t match, so nothing was deleted.'); return; }
+    setIsUpdating(companyId);
+    try {
+      const token = await user!.getIdToken();
+      const res = await fetch('/api/superadmin/delete-company', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ companyId }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not delete the company.');
+      setCompanies(prev => prev.filter(c => c.id !== companyId));
+      setUsers(prev => prev.filter(u => u.companyId !== companyId));
+    } catch (err: any) {
+      setError('Failed to delete: ' + err.message);
+    } finally {
+      setIsUpdating(null);
+    }
+  };
+
   const handleRevoke = async (companyId: string) => {
     setConfirmConfig({
       isOpen: true,
@@ -270,6 +292,14 @@ export default function SuperadminPage() {
                             title="Revoke License"
                           >
                             Revoke
+                          </button>
+                          <button
+                            onClick={() => handleDelete(company.id!)}
+                            disabled={isUpdating === company.id}
+                            className="text-xs px-2 py-1 bg-negative-600 text-white hover:bg-negative-700 rounded font-medium disabled:opacity-50 transition-colors"
+                            title="Delete the company, all its data, its users and their sign-in accounts"
+                          >
+                            Delete
                           </button>
                           </span>
                         </div>
