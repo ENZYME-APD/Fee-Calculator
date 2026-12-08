@@ -1,6 +1,6 @@
-import { isSuperadminEmail } from '@/lib/auth/superadmin';
 /* eslint-disable react-hooks/set-state-in-effect */
 "use client";
+import { isSuperadminEmail } from '@/lib/auth/superadmin';
 import React, { useEffect, useState } from 'react';
 import { getTeamMembers, deleteTeamMember, batchUpdateTeamMembers } from '@/lib/firebase/db';
 import { TeamMember } from '@/lib/firebase/schema';

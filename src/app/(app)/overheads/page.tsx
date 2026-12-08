@@ -1,6 +1,6 @@
-import { isSuperadminEmail } from '@/lib/auth/superadmin';
 
 'use client';
+import { isSuperadminEmail } from '@/lib/auth/superadmin';
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Building, Plus, Trash2, Info, RefreshCw, CheckCircle2, ChevronDown, ChevronRight, Upload, Download } from 'lucide-react';
