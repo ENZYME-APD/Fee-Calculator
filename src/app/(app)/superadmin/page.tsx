@@ -258,8 +258,9 @@ export default function SuperadminPage() {
                           {companyUsers.length === 0 && <span className="text-ink-500 italic">No users found</span>}
                         </div>
                       </td>
-                      <td className="px-6 py-4 text-right">
-                        <div className="flex items-center justify-end gap-2">
+                      <td className="px-6 py-4 text-right whitespace-nowrap">
+                        <div className="flex flex-col items-end gap-1.5">
+                        <div className="flex items-center justify-end gap-1.5">
                           <button
                             onClick={() => handleTogglePayments(company.id!, !company.features?.payments)}
                             disabled={isUpdating === company.id}
@@ -268,14 +269,14 @@ export default function SuperadminPage() {
                           >
                             Payments {company.features?.payments ? 'on' : 'off'}
                           </button>
-                          <span className="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                          <span className="flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
                           <button
                             onClick={() => handleExtendTrial(company.id!)}
                             disabled={isUpdating === company.id}
                             className="text-xs px-2 py-1 bg-accent-50 text-accent-600 hover:bg-accent-100 dark:bg-accent-900/20 dark:text-accent-400 dark:hover:bg-accent-900/40 rounded font-medium disabled:opacity-50 transition-colors"
                             title="Add 14 days"
                           >
-                            +14d Trial
+                            +14d trial
                           </button>
                           <button
                             onClick={() => handleSetLifetime(company.id!)}
@@ -285,6 +286,9 @@ export default function SuperadminPage() {
                           >
                             Lifetime
                           </button>
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-end gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
                           <button
                             onClick={() => handleRevoke(company.id!)}
                             disabled={isUpdating === company.id}
@@ -301,7 +305,7 @@ export default function SuperadminPage() {
                           >
                             Delete
                           </button>
-                          </span>
+                        </div>
                         </div>
                       </td>
                     </tr>
