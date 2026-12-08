@@ -1,4 +1,5 @@
 "use client";
+import { isSuperadminEmail } from '@/lib/auth/superadmin';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
@@ -31,7 +32,7 @@ export function PaymentsView() {
   const { user, dbUser, dbCompany, loading: authLoading } = useAuth();
   const { formatCurrency, baseCurrencyCode } = useAppSettings();
   const base = baseCurrencyCode || dbCompany?.currency || 'USD';
-  const isAdmin = dbUser?.role === 'admin' || !!user?.email?.toLowerCase().endsWith('@weareenzyme.com');
+  const isAdmin = dbUser?.role === 'admin' || isSuperadminEmail(user?.email);
   const enabled = !!dbCompany?.features?.payments;
 
   const [month, setMonth] = useState(thisMonth());

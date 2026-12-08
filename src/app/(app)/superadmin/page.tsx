@@ -1,4 +1,5 @@
 "use client";
+import { isSuperadminEmail } from '@/lib/auth/superadmin';
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { useRouter } from 'next/navigation';
@@ -86,7 +87,7 @@ export default function SuperadminPage() {
     });
   };
 
-  const isSuperadmin = user?.email?.toLowerCase().endsWith('@weareenzyme.com');
+  const isSuperadmin = isSuperadminEmail(user?.email);
 
   useEffect(() => {
     if (!loading) {

@@ -1,3 +1,4 @@
+import { isSuperadminEmail } from '@/lib/auth/superadmin';
 import { NextResponse } from 'next/server';
 import { adminAuth, adminDb } from '@/lib/firebase/admin';
 import { readEntries, recordEntries } from '@/lib/activityServer';
@@ -21,7 +22,7 @@ async function caller(req: Request) {
       uid: decoded.uid,
       name: String(user.displayName || decoded.name || email || 'Someone'),
       companyId: user.companyId as string,
-      isAdmin: user.role === 'admin' || email.endsWith('@weareenzyme.com'),
+      isAdmin: user.role === 'admin' || isSuperadminEmail(email),
     };
   } catch { return null; }
 }

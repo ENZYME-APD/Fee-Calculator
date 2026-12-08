@@ -1,3 +1,4 @@
+import { isSuperadminEmail } from '@/lib/auth/superadmin';
 import crypto from 'crypto';
 import { adminDb } from '@/lib/firebase/admin';
 import { Company, User } from '@/lib/firebase/schema';
@@ -122,7 +123,7 @@ export async function resolveToken(token: string | null | undefined): Promise<Re
   }
 
   const email = (user.email || '').toLowerCase();
-  const isAdmin = user.role === 'admin' || email.endsWith('@weareenzyme.com');
+  const isAdmin = user.role === 'admin' || isSuperadminEmail(email);
   // The company's AI access rules apply to existing keys and sign-ins too, on every request
   const rules = await getAiSettings(user.companyId);
   if (!mayConnect(rules, user.role, isAdmin)) return { ok: false, status: 403, message: connectRefusal(rules) };

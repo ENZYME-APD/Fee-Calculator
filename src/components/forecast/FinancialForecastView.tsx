@@ -1,4 +1,5 @@
 "use client";
+import { isSuperadminEmail } from '@/lib/auth/superadmin';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { paymentAmount } from '@/lib/utils/payments';
 import { 
@@ -307,7 +308,7 @@ export function FinancialForecastView() {
   const { user, dbUser, loading: authLoading } = useAuth();
   const router = useRouter();
   // Bank balance, debts and commissions are company finances: admins only (same as Overheads).
-  const isAdmin = dbUser?.role === 'admin' || !!user?.email?.toLowerCase().endsWith('@weareenzyme.com');
+  const isAdmin = dbUser?.role === 'admin' || isSuperadminEmail(user?.email);
   const fmt = (val: number) => formatCurrency(Math.round(val), 0, 0);
   // Expense chips show cents when the amount has them
   const fmtExact = (val: number) => (Math.round(val * 100) % 100 === 0 ? fmt(val) : formatCurrency(Math.round(val * 100) / 100, 2, 2));

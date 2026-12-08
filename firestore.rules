@@ -7,12 +7,22 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.companyId;
     }
 
-    // Superadmins are identified by their @weareenzyme.com email, same check
-    // used client-side in src/app/(app)/superadmin/page.tsx.
+    // Superadmins are named accounts, never a whole email domain: anyone can sign up with any
+    // address (unverified), so a domain proves nothing. Email addresses are unique in Firebase Auth,
+    // so a listed address can only belong to its existing account.
+    // Keep in step with SUPERADMIN_EMAILS in src/lib/auth/superadmin.ts.
     function isSuperadmin() {
       return request.auth != null &&
         request.auth.token.email != null &&
-        request.auth.token.email.matches('.*@weareenzyme[.]com$');
+        request.auth.token.email.lower() in ['j.beneitez@weareenzyme.com'];
+    }
+
+    // Company fields a company's own admins may change. Plan, trial, Stripe and module switches
+    // (subscriptionStatus, trialEndsAt, tier, features, stripe*) are written only by the server
+    // (Stripe webhook, signup) or a superadmin.
+    function onlyCompanySettingsChange() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+        .hasOnly(['name', 'logoUrl', 'currency', 'areaUnit', 'proposal']);
     }
 
     // Admins can manage sensitive company configuration (salaries, overheads).
@@ -35,7 +45,8 @@ service cloud.firestore {
     // (any team member can still read them today; restricting reads too would
     // require splitting these into public/private documents).
     function isSensitiveCollection(path) {
-      return path.split('/')[0] == 'teamMembers' || path.split('/')[0] == 'overheadsProfile';
+      // invites: only admins may invite people (an invite carries the role it grants)
+      return path.split('/')[0] in ['teamMembers', 'overheadsProfile', 'invites'];
     }
 
     // Company finances (bank balance, debts, commissions): admins only, for reads too.
@@ -51,9 +62,12 @@ service cloud.firestore {
     // Companies collection
     match /companies/{companyId} {
       allow read: if request.auth != null && (getUserCompanyId() == companyId || isSuperadmin());
-      // Creation during signup: only the document matching the new company, no companyId yet to compare against.
-      allow create: if request.auth != null;
-      allow update, delete: if request.auth != null && (getUserCompanyId() == companyId || isSuperadmin());
+      // Companies are created by the server at signup (src/app/api/auth/provision), never by clients.
+      allow create: if isSuperadmin();
+      allow update: if isSuperadmin() ||
+        (request.auth != null && getUserCompanyId() == companyId && isAdmin() && onlyCompanySettingsChange());
+      // An admin closing their own company's account (deleteAccount in db.ts).
+      allow delete: if isSuperadmin() || (request.auth != null && getUserCompanyId() == companyId && isAdmin());
     }
 
     // Users collection. companyId/role are assigned server-side on creation

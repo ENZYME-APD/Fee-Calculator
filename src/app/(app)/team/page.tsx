@@ -1,3 +1,4 @@
+import { isSuperadminEmail } from '@/lib/auth/superadmin';
 /* eslint-disable react-hooks/set-state-in-effect */
 "use client";
 import React, { useEffect, useState } from 'react';
@@ -17,7 +18,7 @@ import { PrimaryButton, SecondaryButton } from '@/components/ui/Button';
 export default function TeamPage() {
   const { user, dbUser, loading: authLoading } = useAuth();
   const router = useRouter();
-  const isSuperadmin = user?.email?.toLowerCase().endsWith('@weareenzyme.com');
+  const isSuperadmin = isSuperadminEmail(user?.email);
   const isAdmin = dbUser?.role === 'admin' || isSuperadmin;
 
   const [members, setMembers] = useState<TeamMember[]>([]);

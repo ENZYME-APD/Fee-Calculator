@@ -1,4 +1,5 @@
 "use client";
+import { isSuperadminEmail } from '@/lib/auth/superadmin';
 import React, { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Bot, ShieldCheck, AlertCircle } from 'lucide-react';
@@ -21,7 +22,7 @@ function Consent() {
   const clientId = params.get('client_id') || '';
   const redirectUri = params.get('redirect_uri') || '';
   const [rulesReadOnly, setRulesReadOnly] = useState(false);
-  const isViewer = (dbUser?.role === 'viewer' && !user?.email?.toLowerCase().endsWith('@weareenzyme.com')) || rulesReadOnly;
+  const isViewer = (dbUser?.role === 'viewer' && !isSuperadminEmail(user?.email)) || rulesReadOnly;
 
   useEffect(() => {
     if (loading) return;

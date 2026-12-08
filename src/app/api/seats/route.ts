@@ -1,3 +1,4 @@
+import { isSuperadminEmail } from '@/lib/auth/superadmin';
 import { NextResponse } from 'next/server';
 import { adminAuth, adminDb } from '@/lib/firebase/admin';
 import { INCLUDED_USERS, seatState, setPaidUsers } from '@/lib/seats';
@@ -16,7 +17,7 @@ async function admin(req: Request) {
     const decoded = await adminAuth.verifyIdToken(h.slice(7));
     const user = (await adminDb.collection('users').doc(decoded.uid).get()).data();
     if (!user?.companyId) return null;
-    const isAdmin = user.role === 'admin' || String(decoded.email || '').toLowerCase().endsWith('@weareenzyme.com');
+    const isAdmin = user.role === 'admin' || isSuperadminEmail(decoded.email);
     return isAdmin ? { companyId: user.companyId as string } : null;
   } catch { return null; }
 }

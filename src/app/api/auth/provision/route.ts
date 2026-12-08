@@ -1,3 +1,4 @@
+import { isSuperadminEmail } from '@/lib/auth/superadmin';
 import { NextResponse } from 'next/server';
 import { adminAuth, adminDb } from '@/lib/firebase/admin';
 
@@ -90,7 +91,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Company name is required' }, { status: 400 });
     }
 
-    const isEnzymeEmail = email.endsWith('@weareenzyme.com');
+    const isEnzymeEmail = isSuperadminEmail(email);
     const companyRef = adminDb.collection('companies').doc();
     await companyRef.set({
       name: companyName,

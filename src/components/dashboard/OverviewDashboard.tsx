@@ -1,4 +1,5 @@
 "use client";
+import { isSuperadminEmail } from '@/lib/auth/superadmin';
 import React, { useState, useEffect, useRef } from 'react';
 import { paymentAmount } from '@/lib/utils/payments';
 import { hasFixedFee, effectiveMarginPercent, feeMultiplierFor } from '@/lib/utils/projectFinancials';
@@ -224,7 +225,7 @@ export function OverviewDashboard() {
     const payments = await getAllPayments();
     const categories = await getCategories();
     // The forecast is admins-only; others simply don't get its extra expense lines
-    const forecast = dbUser?.role === 'admin' || dbUser?.email?.toLowerCase().endsWith('@weareenzyme.com')
+    const forecast = dbUser?.role === 'admin' || isSuperadminEmail(dbUser?.email)
       ? await getForecastProfile().catch(() => null)
       : null;
     // Admins: the same running cost as the Financial forecast (internal salaries + active overhead items / 12)

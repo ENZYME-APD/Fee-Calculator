@@ -1,4 +1,5 @@
 "use client";
+import { isSuperadminEmail } from '@/lib/auth/superadmin';
 import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -40,7 +41,7 @@ export function Navigation() {
   
   if (pathname === '/login') return null;
 
-  const isSuperadmin = user?.email?.toLowerCase().endsWith('@weareenzyme.com');
+  const isSuperadmin = isSuperadminEmail(user?.email);
   const isAdmin = dbUser?.role === 'admin' || isSuperadmin;
 
   const navItems = [

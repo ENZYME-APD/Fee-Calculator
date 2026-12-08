@@ -1,4 +1,5 @@
 "use client";
+import { isSuperadminEmail } from '@/lib/auth/superadmin';
 import React, { useState } from 'react';
 import { 
   DndContext, DragEndEvent, DragStartEvent, TouchSensor, MouseSensor, useSensor, useSensors, DragOverlay
@@ -39,7 +40,7 @@ export function AppLayout({ project, members, phases, allocations, projectCosts 
   const { pushAction } = useUndo();
   const { formatCurrency, areaUnit, currencyView } = useAppSettings();
   const { user, dbUser } = useAuth();
-  const isAdmin = dbUser?.role === 'admin' || user?.email?.toLowerCase().endsWith('@weareenzyme.com');
+  const isAdmin = dbUser?.role === 'admin' || isSuperadminEmail(user?.email);
 
   const [isProjectSettingsOpen, setIsProjectSettingsOpen] = useState(false);
   const [isRefreshingRates, setIsRefreshingRates] = useState(false);

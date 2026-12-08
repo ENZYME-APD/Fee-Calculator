@@ -1,3 +1,4 @@
+import { isSuperadminEmail } from '@/lib/auth/superadmin';
 
 'use client';
 
@@ -53,7 +54,7 @@ const COLORS = CHART_COLORS;
 export default function OverheadsPage() {
   const { user, dbUser, loading: authLoading } = useAuth();
   const router = useRouter();
-  const isSuperadmin = user?.email?.toLowerCase().endsWith('@weareenzyme.com');
+  const isSuperadmin = isSuperadminEmail(user?.email);
   const isAdmin = dbUser?.role === 'admin' || isSuperadmin;
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [profile, setProfile] = useState<OverheadsProfile | null>(null);

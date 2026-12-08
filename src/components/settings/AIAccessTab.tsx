@@ -1,4 +1,5 @@
 "use client";
+import { isSuperadminEmail } from '@/lib/auth/superadmin';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Bot, Copy, Check, KeyRound, Trash2, AlertCircle, Undo2, Unplug, PencilLine, Eye } from 'lucide-react';
 import { auth } from '@/lib/firebase/config';
@@ -62,7 +63,7 @@ const Section = ({ title, children, hint }: { title: string; hint?: string; chil
 
 export function AIAccessTab() {
   const { dbUser, user } = useAuth();
-  const isViewer = dbUser?.role === 'viewer' && !user?.email?.toLowerCase().endsWith('@weareenzyme.com');
+  const isViewer = dbUser?.role === 'viewer' && !isSuperadminEmail(user?.email);
   const [keys, setKeys] = useState<KeyRow[]>([]);
   const [apps, setApps] = useState<AppRow[]>([]);
   const [changes, setChanges] = useState<ChangeRow[]>([]);

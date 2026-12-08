@@ -1,3 +1,4 @@
+import { isSuperadminEmail } from '@/lib/auth/superadmin';
 import { NextResponse } from 'next/server';
 import { adminAuth, adminDb } from '@/lib/firebase/admin';
 import { INCLUDED_USERS, isPlanPrice, payingUsers, stripe } from '@/lib/seats';
@@ -17,7 +18,7 @@ export async function POST(req: Request) {
     catch { return NextResponse.json({ error: 'Please sign in again.' }, { status: 401 }); }
     const user = (await adminDb.collection('users').doc(uid).get()).data();
     if (!user?.companyId) return NextResponse.json({ error: 'Your account is not part of a company.' }, { status: 403 });
-    if (user.role !== 'admin' && !email.endsWith('@weareenzyme.com')) return NextResponse.json({ error: 'Only admins can subscribe.' }, { status: 403 });
+    if (user.role !== 'admin' && !isSuperadminEmail(email)) return NextResponse.json({ error: 'Only admins can subscribe.' }, { status: 403 });
 
     const { priceId } = await req.json();
     if (!priceId || !isPlanPrice(priceId)) return NextResponse.json({ error: 'Unknown plan.' }, { status: 400 });

@@ -1,4 +1,5 @@
 "use client";
+import { isSuperadminEmail } from '@/lib/auth/superadmin';
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth/AuthContext';
@@ -16,7 +17,7 @@ import { Card, CardBody } from '@/components/ui/Card';
 
 export default function SettingsPage() {
   const { dbUser, user } = useAuth();
-  const isAdmin = dbUser?.role === 'admin' || !!user?.email?.toLowerCase().endsWith('@weareenzyme.com');
+  const isAdmin = dbUser?.role === 'admin' || isSuperadminEmail(user?.email);
   const searchParams = useSearchParams();
   const [company, setCompany] = useState<Company | null>(null);
   

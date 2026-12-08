@@ -1,3 +1,4 @@
+import { isSuperadminEmail } from '@/lib/auth/superadmin';
 import { NextResponse } from 'next/server';
 import { adminAuth, adminDb } from '@/lib/firebase/admin';
 import { generateToken, hashToken, MAX_TOKENS_PER_USER, McpTokenDoc, OAuthGrantDoc } from '@/lib/mcp/auth';
@@ -49,7 +50,7 @@ export async function POST(req: Request) {
   }
   const body = await req.json().catch(() => ({}));
   const name = (typeof body.name === 'string' ? body.name.trim() : '').slice(0, 60) || 'AI assistant';
-  const isAdmin = user.role === 'admin' || String(user.email || '').toLowerCase().endsWith('@weareenzyme.com');
+  const isAdmin = user.role === 'admin' || isSuperadminEmail(user.email);
   const rules = await getAiSettings(user.companyId);
   if (!mayConnect(rules, user.role, isAdmin)) return NextResponse.json({ error: connectRefusal(rules) }, { status: 403 });
   const canWrite = body.canWrite === true && (user.role !== 'viewer' || isAdmin) && mayChange(rules, user.role, isAdmin);
